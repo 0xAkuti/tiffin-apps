@@ -1,0 +1,21 @@
+[package]
+name = "bao-totp"
+version = "1.0.0"
+description = "One-time codes (TOTP) from secrets only this device can open"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+bao-app.workspace = true
+bao-otp = { path = "../../libs/bao-otp" }
+log.workspace = true
+
+[package.metadata.bao]
+id = "org.bao.totp"
+permissions = ["keys", "usb-frames"]
+
+[package.metadata.bao.host-tool]
+name = "bao-totp"
+install = "comes with the bao CLI (bao-totp --help)"
