@@ -1,5 +1,5 @@
 [package]
-name = "bao-hello"
+name = "tiffin-hello"
 version = "1.0.0"
 description = "The SDK's example app: hello, its identity, and sealing a note"
 edition.workspace = true
@@ -8,9 +8,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-bao-app.workspace = true
+tiffin-app.workspace = true
 log.workspace = true
 
-[package.metadata.bao]
-id = "org.bao.hello"
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.hello"
 permissions = ["keys", "usb-frames"]

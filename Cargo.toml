@@ -1,15 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["apps/age", "apps/totp", "apps/hello", "libs/bao-age-api", "libs/bao-otp"]
+members = ["apps/age", "apps/totp", "apps/hello", "libs/tiffin-age-api", "libs/tiffin-otp"]
 
 [workspace.package]
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/0xAkuti/bao-apps"
-homepage = "https://github.com/0xAkuti/bao-apps"
+repository = "https://github.com/0xAkuti/tiffin-apps"
+homepage = "https://github.com/0xAkuti/tiffin-apps"
 
 [workspace.dependencies]
-bao-app = { git = "https://github.com/0xAkuti/bao-sdk" }
+tiffin-app = { git = "https://github.com/0xAkuti/tiffin-sdk" }
 log = "0.4.14"
 zeroize = "1.7.0"
 

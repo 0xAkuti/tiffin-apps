@@ -19,71 +19,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "bao-age"
-version = "1.0.0"
-dependencies = [
- "bao-age-api",
- "bao-app",
- "chacha20poly1305",
- "hkdf",
- "log",
- "sha2",
- "zeroize",
-]
-
-[[package]]
-name = "bao-age-api"
-version = "0.1.0"
-
-[[package]]
-name = "bao-app"
-version = "0.1.0"
-source = "git+https://github.com/0xAkuti/bao-sdk#b1785220383c5e515c43468db3c6c5590b788f94"
-dependencies = [
- "bao-manifest",
- "log",
- "xous",
- "xous-api-log",
- "xous-api-names",
- "zeroize",
-]
-
-[[package]]
-name = "bao-hello"
-version = "1.0.0"
-dependencies = [
- "bao-app",
- "log",
-]
-
-[[package]]
-name = "bao-manifest"
-version = "0.1.0"
-source = "git+https://github.com/0xAkuti/bao-sdk#b1785220383c5e515c43468db3c6c5590b788f94"
-dependencies = [
- "digest",
-]
-
-[[package]]
-name = "bao-otp"
-version = "0.1.0"
-dependencies = [
- "hmac",
- "sha1",
- "sha2",
- "zeroize",
-]
-
-[[package]]
-name = "bao-totp"
-version = "1.0.0"
-dependencies = [
- "bao-app",
- "bao-otp",
- "log",
-]
-
-[[package]]
 name = "bitflags"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -531,6 +466,71 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tiffin-age"
+version = "1.0.0"
+dependencies = [
+ "chacha20poly1305",
+ "hkdf",
+ "log",
+ "sha2",
+ "tiffin-age-api",
+ "tiffin-app",
+ "zeroize",
+]
+
+[[package]]
+name = "tiffin-age-api"
+version = "0.1.0"
+
+[[package]]
+name = "tiffin-app"
+version = "0.1.0"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#386efb647bda9f0279a7aa24c7955afa00419586"
+dependencies = [
+ "log",
+ "tiffin-manifest",
+ "xous",
+ "xous-api-log",
+ "xous-api-names",
+ "zeroize",
+]
+
+[[package]]
+name = "tiffin-hello"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+]
+
+[[package]]
+name = "tiffin-manifest"
+version = "0.1.0"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#386efb647bda9f0279a7aa24c7955afa00419586"
+dependencies = [
+ "digest",
+]
+
+[[package]]
+name = "tiffin-otp"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "sha1",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "tiffin-totp"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-otp",
 ]
 
 [[package]]

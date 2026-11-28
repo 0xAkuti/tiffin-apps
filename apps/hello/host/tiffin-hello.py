@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Talks to the bao-hello app on a Bao device plugged into this computer.
+"""Talks to the tiffin-hello app on a Tiffin device plugged into this computer.
 
-Needs the bao CLI (it provides `baolib`). Usage:
-    bao-hello.py hello NAME
-    bao-hello.py seal TEXT > blob
-    bao-hello.py unseal < blob
+Needs the tiffin CLI (it provides `tiffinlib`). Usage:
+    tiffin-hello.py hello NAME
+    tiffin-hello.py seal TEXT > blob
+    tiffin-hello.py unseal < blob
 """
 import sys
 
-import baolib
+import tiffinlib
 
-APP = "org.bao.hello"
+APP = "io.github.0xakuti.tiffin.hello"
 
 
 def call(dev, op, data=b""):
     r = dev.request(APP, bytes([op]) + data)
     if not r or r[0] != 0:
-        sys.exit(f"bao-hello: the app answered status {r[:1].hex() or 'nothing'}")
+        sys.exit(f"tiffin-hello: the app answered status {r[:1].hex() or 'nothing'}")
     return r[1:]
 
 
 def main():
-    dev = baolib.Transport()
+    dev = tiffinlib.Transport()
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("hello", [])
     if cmd == "hello":
         print(call(dev, 1, " ".join(args or ["world"]).encode()).decode())

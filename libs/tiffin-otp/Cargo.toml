@@ -1,9 +1,9 @@
 [package]
-name = "bao-otp"
+name = "tiffin-otp"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "RFC 4226/6238 one-time codes and the Bao TOTP account format"
+description = "RFC 4226/6238 one-time codes and the Tiffin TOTP account format"
 
 [dependencies]
 hmac = "0.12.1"

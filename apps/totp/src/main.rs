@@ -1,12 +1,12 @@
-//! bao-totp: RFC 6238 one-time codes (Bao `docs/totp.md`).
+//! tiffin-totp: RFC 6238 one-time codes (Tiffin `docs/totp.md`).
 //!
 //! The app keeps no secrets of its own. At enrollment the host sends an account's secret; the
-//! app has the key service seal it under this app's identity (`BaoSeal`, purpose `totp`) and
+//! app has the key service seal it under this app's identity (`TiffinSeal`, purpose `totp`) and
 //! returns the blob, which the host stores. For a code, the host sends the blob and the current
 //! time (the Dabao has no battery-backed clock); the app unseals it, computes the code and
 //! forgets the secret. A blob is useless anywhere but in this app on this device.
 //!
-//! Frames (USB router, app `org.bao.totp`), request `op` + data, reply `status` + data:
+//! Frames (USB router, app `io.github.0xakuti.tiffin.totp`), request `op` + data, reply `status` + data:
 //!
 //! | Op | Request | Reply on Ok |
 //! | --- | --- | --- |
@@ -16,8 +16,8 @@
 //!
 //! Status: 0 ok, 3 no key (key service refused), 4 bad input, 5 bad blob (not ours, tampered).
 
-use bao_app::{App, KeyError};
-use bao_otp::Account;
+use tiffin_app::{App, KeyError};
+use tiffin_otp::Account;
 
 const PURPOSE: &str = "totp";
 const OP_INFO: u8 = 1;
@@ -59,6 +59,6 @@ fn handle(app: &App, p: &[u8]) -> Vec<u8> {
 }
 
 fn main() -> ! {
-    let app = bao_app::init();
+    let app = tiffin_app::init();
     app.serve(handle)
 }

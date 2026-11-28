@@ -1,5 +1,5 @@
-//! RFC 4226 / RFC 6238 one-time codes, and the account record the Bao TOTP app seals
-//! (Bao `docs/totp.md`).
+//! RFC 4226 / RFC 6238 one-time codes, and the account record the Tiffin TOTP app seals
+//! (Tiffin `docs/totp.md`).
 
 #![no_std]
 extern crate alloc;

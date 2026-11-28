@@ -1,8 +1,8 @@
 [package]
-name = "bao-age-api"
+name = "tiffin-age-api"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Frame protocol of the Bao age app"
+description = "Frame protocol of the Tiffin age app"
 
 [dependencies]

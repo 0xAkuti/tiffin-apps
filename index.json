@@ -1,33 +1,33 @@
 {
   "apps": [
     {
-      "app_id": "org.bao.age",
+      "app_id": "io.github.0xakuti.tiffin.age",
       "description": "Decrypt age files with a key that never leaves the device",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
-      "homepage": "https://github.com/0xAkuti/bao-apps",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "age",
-      "package": "bao-age",
-      "source": "github:0xAkuti/bao-apps"
+      "package": "tiffin-age",
+      "source": "github:0xAkuti/tiffin-apps"
     },
     {
-      "app_id": "org.bao.hello",
+      "app_id": "io.github.0xakuti.tiffin.hello",
       "description": "The SDK's example app: hello, its identity, and sealing a note",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
-      "homepage": "https://github.com/0xAkuti/bao-apps",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "hello",
-      "package": "bao-hello",
-      "source": "github:0xAkuti/bao-apps"
+      "package": "tiffin-hello",
+      "source": "github:0xAkuti/tiffin-apps"
     },
     {
-      "app_id": "org.bao.totp",
+      "app_id": "io.github.0xakuti.tiffin.totp",
       "description": "One-time codes (TOTP) from secrets only this device can open",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
-      "homepage": "https://github.com/0xAkuti/bao-apps",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "totp",
-      "package": "bao-totp",
-      "source": "github:0xAkuti/bao-apps"
+      "package": "tiffin-totp",
+      "source": "github:0xAkuti/tiffin-apps"
     }
   ],
   "format": 1,
-  "name": "Bao apps"
+  "name": "Tiffin apps"
 }

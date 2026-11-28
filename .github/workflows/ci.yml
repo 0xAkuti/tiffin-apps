@@ -6,12 +6,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Library tests (RFC 4226/6238 vectors, age protocol)
-        run: cargo test --locked -p bao-otp -p bao-age-api
-      - name: Install cargo-bao and the Xous toolchain
+        run: cargo test --locked -p tiffin-otp -p tiffin-age-api
+      - name: Install cargo-tiffin and the Xous toolchain
         run: |
-          cargo install --locked --git https://github.com/0xAkuti/bao-sdk cargo-bao
-          cargo bao setup
+          cargo install --locked --git https://github.com/0xAkuti/tiffin-sdk cargo-tiffin
+          cargo tiffin setup
       - name: Every app builds and packages (signed with a throwaway key)
         run: |
-          cargo bao keygen --out "$RUNNER_TEMP/ci.key"
-          BAO_DEVELOPER_KEY_FILE="$RUNNER_TEMP/ci.key" cargo bao build --locked
+          cargo tiffin keygen --out "$RUNNER_TEMP/ci.key"
+          TIFFIN_DEVELOPER_KEY_FILE="$RUNNER_TEMP/ci.key" cargo tiffin build --locked

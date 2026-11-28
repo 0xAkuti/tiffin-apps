@@ -1,4 +1,4 @@
-//! Frame protocol of the Bao age app (`apps/age`, Bao `docs/age.md`).
+//! Frame protocol of the Tiffin age app (`apps/age`, Tiffin `docs/age.md`).
 //!
 //! The app holds an age X25519 identity in the key service (purpose [`PURPOSE`]) and unwraps
 //! X25519 recipient stanzas on the device: the host gets the 16-byte file key, never the
@@ -8,7 +8,7 @@
 #![no_std]
 
 /// App id the host addresses through the USB router.
-pub const APP_ID: &str = "org.bao.age";
+pub const APP_ID: &str = "io.github.0xakuti.tiffin.age";
 /// Key service purpose of the age identity.
 pub const PURPOSE: &str = "age";
 
@@ -18,7 +18,7 @@ pub const OP_RECIPIENT: u8 = 1;
 pub const OP_UNWRAP: u8 = 2;
 
 /// Result codes (first reply byte). `Ok` is followed by, for recipient: the X25519 public
-/// key (32) and this app's identity (32), which the host pins as `org.bao.age@<hex>` so
+/// key (32) and this app's identity (32), which the host pins as `io.github.0xakuti.tiffin.age@<hex>` so
 /// frames never reach another app claiming the same id; for unwrap: the 16-byte file key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

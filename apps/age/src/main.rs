@@ -1,4 +1,4 @@
-//! bao-age: an age X25519 identity held by the device's key service (Bao `docs/age.md`).
+//! tiffin-age: an age X25519 identity held by the device's key service (Tiffin `docs/age.md`).
 //!
 //! The private key is the key service's X25519 key for this app and purpose `age`; it never
 //! reaches this process. For each X25519 recipient stanza the app asks the key service for
@@ -8,8 +8,8 @@
 //! The app is not a Xous server: its only input is frames from the host through the USB
 //! router (`usb-frames`), so no other app can use it as a decryption oracle.
 
-use bao_age_api::{PURPOSE, Request, Status};
-use bao_app::{App, KeyError};
+use tiffin_age_api::{PURPOSE, Request, Status};
+use tiffin_app::{App, KeyError};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use zeroize::Zeroize;
@@ -78,6 +78,6 @@ fn handle(app: &App, payload: &[u8]) -> Vec<u8> {
 }
 
 fn main() -> ! {
-    let app = bao_app::init();
+    let app = tiffin_app::init();
     app.serve(handle)
 }
