@@ -1,0 +1,32 @@
+# Builds, signs and publishes every app when a tag like v2026.12.01 is pushed. People install
+# them with `bao install totp` (from index.json) or `bao install github:<owner>/bao-apps#bao-totp`.
+#
+# Needs the repository secret BAO_DEVELOPER_KEY: the Bao developer key (64 hex digits). The
+# same key has signed every release; another key would make every app a different app.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-bao and the Xous toolchain
+        run: |
+          cargo install --locked --git https://github.com/OWNER/bao-sdk cargo-bao
+          cargo bao setup
+      - name: Build, sign and package
+        env:
+          BAO_DEVELOPER_KEY: ${{ secrets.BAO_DEVELOPER_KEY }}
+        run: cargo bao build --locked
+      - name: The index names the developer that signed these packages
+        run: |
+          cargo bao index --name "Bao apps" --source "github:$GITHUB_REPOSITORY" target/bao/*.baopkg > "$RUNNER_TEMP/index.json"
+          diff <(jq -S . index.json) <(jq -S . "$RUNNER_TEMP/index.json")
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" target/bao/*.baopkg index.json --title "$GITHUB_REF_NAME" --generate-notes
