@@ -9,7 +9,7 @@ jobs:
         run: cargo test --locked -p bao-otp -p bao-age-api
       - name: Install cargo-bao and the Xous toolchain
         run: |
-          cargo install --locked --git https://github.com/OWNER/bao-sdk cargo-bao
+          cargo install --locked --git https://github.com/0xAkuti/bao-sdk cargo-bao
           cargo bao setup
       - name: Every app builds and packages (signed with a throwaway key)
         run: |

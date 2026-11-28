@@ -38,7 +38,7 @@ version = "0.1.0"
 [[package]]
 name = "bao-app"
 version = "0.1.0"
-source = "git+https://github.com/OWNER/bao-sdk#b1785220383c5e515c43468db3c6c5590b788f94"
+source = "git+https://github.com/0xAkuti/bao-sdk#b1785220383c5e515c43468db3c6c5590b788f94"
 dependencies = [
  "bao-manifest",
  "log",
@@ -59,7 +59,7 @@ dependencies = [
 [[package]]
 name = "bao-manifest"
 version = "0.1.0"
-source = "git+https://github.com/OWNER/bao-sdk#b1785220383c5e515c43468db3c6c5590b788f94"
+source = "git+https://github.com/0xAkuti/bao-sdk#b1785220383c5e515c43468db3c6c5590b788f94"
 dependencies = [
  "digest",
 ]

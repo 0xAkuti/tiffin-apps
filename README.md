@@ -1,6 +1,6 @@
 # Bao apps
 
-The apps of the Bao project, built with the [Bao SDK](https://github.com/OWNER/bao-sdk). This
+The apps of the Bao project, built with the [Bao SDK](https://github.com/0xAkuti/bao-sdk). This
 repository is also the example of how an app repository is laid out.
 
 | App | Id | What it does | On the computer |
@@ -9,7 +9,7 @@ repository is also the example of how an app repository is laid out.
 | [totp](apps/totp) | `org.bao.totp` | one-time login codes from secrets only this device can open | `bao-totp` |
 | [hello](apps/hello) | `org.bao.hello` | the SDK's example: hello, its identity, sealing a note | `apps/hello/host/bao-hello.py` |
 
-Install (with the [bao CLI](https://github.com/OWNER/bao): `pipx install git+https://github.com/OWNER/bao`):
+Install (with the [bao CLI](https://github.com/0xAkuti/bao): `pipx install git+https://github.com/0xAkuti/bao`):
 
 ```sh
 bao search
@@ -26,7 +26,7 @@ All apps are signed with the Bao developer key `f8d612f1838b9601`
 ```
 apps/<app>/          one package per app; [package.metadata.bao] in its Cargo.toml
 libs/                crates shared with host tools (frame protocols, OTP)
-index.json           the app index: `bao index add https://raw.githubusercontent.com/OWNER/bao-apps/main/index.json`
+index.json           the app index: `bao index add https://raw.githubusercontent.com/0xAkuti/bao-apps/main/index.json`
 .github/workflows/   ci.yml (build every app), release.yml (signed release on a v* tag)
 ```
 

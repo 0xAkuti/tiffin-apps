@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install cargo-bao and the Xous toolchain
         run: |
-          cargo install --locked --git https://github.com/OWNER/bao-sdk cargo-bao
+          cargo install --locked --git https://github.com/0xAkuti/bao-sdk cargo-bao
           cargo bao setup
       - name: Build, sign and package
         env:
