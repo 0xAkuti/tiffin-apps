@@ -1,0 +1,33 @@
+{
+  "apps": [
+    {
+      "app_id": "org.bao.age",
+      "description": "Decrypt age files with a key that never leaves the device",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "homepage": "https://github.com/OWNER/bao-apps",
+      "name": "age",
+      "package": "bao-age",
+      "source": "github:OWNER/bao-apps"
+    },
+    {
+      "app_id": "org.bao.hello",
+      "description": "The SDK's example app: hello, its identity, and sealing a note",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "homepage": "https://github.com/OWNER/bao-apps",
+      "name": "hello",
+      "package": "bao-hello",
+      "source": "github:OWNER/bao-apps"
+    },
+    {
+      "app_id": "org.bao.totp",
+      "description": "One-time codes (TOTP) from secrets only this device can open",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "homepage": "https://github.com/OWNER/bao-apps",
+      "name": "totp",
+      "package": "bao-totp",
+      "source": "github:OWNER/bao-apps"
+    }
+  ],
+  "format": 1,
+  "name": "Bao apps"
+}
