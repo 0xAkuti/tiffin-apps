@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["apps/age", "apps/totp", "apps/hello", "libs/bao-age-api", "libs/bao-otp"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/OWNER/bao-apps"
+homepage = "https://github.com/OWNER/bao-apps"
+
+[workspace.dependencies]
+bao-app = { git = "https://github.com/OWNER/bao-sdk" }
+log = "0.4.14"
+zeroize = "1.7.0"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"

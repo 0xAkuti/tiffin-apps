@@ -1,0 +1,3 @@
+# The Xous std sysroot is built for exactly this rustc (cargo bao setup installs it).
+[toolchain]
+channel = "1.98.1"
