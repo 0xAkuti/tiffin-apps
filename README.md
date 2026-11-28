@@ -34,12 +34,12 @@ index.json           the app index: `tiffin index add https://raw.githubusercont
 
 ```sh
 cargo tiffin setup                       # once
-cargo tiffin build                       # target/tiffin/*.tiffin, signed with your developer key
+cargo tiffin build                       # target/tiffin/*.tfn, signed with your developer key
 cargo test -p tiffin-otp -p tiffin-age-api  # host tests
 ```
 
 A build with your own key makes your own apps (other identities, other keys), not Tiffin's.
-To check a release against this source: `cargo tiffin verify tiffin-totp-1.0.0.tiffin -p tiffin-totp`.
+To check a release against this source: `cargo tiffin verify tiffin-totp-1.0.0.tfn -p tiffin-totp`.
 
 Release: push a `v*` tag; the workflow builds with the `TIFFIN_DEVELOPER_KEY` secret, checks
 that `index.json` names the key that signed the packages, and publishes them.
