@@ -7,6 +7,7 @@ repository is also the example of how an app repository is laid out.
 | --- | --- | --- | --- |
 | [age](apps/age) | `io.github.0xakuti.tiffin.age` | decrypts [age](https://age-encryption.org) files with a key that never leaves the device | `age -d -i tiffin.txt` with `age-plugin-tiffin` |
 | [totp](apps/totp) | `io.github.0xakuti.tiffin.totp` | one-time login codes from secrets only this device can open | `tiffin-totp` |
+| [fido](apps/fido) | `io.github.0xakuti.tiffin.fido` | a FIDO2 security key: register and sign in to websites, confirmed with PROG | a web browser |
 | [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `apps/hello/host/tiffin-hello.py` |
 
 Install (with the [tiffin CLI](https://github.com/0xAkuti/tiffin): `pipx install git+https://github.com/0xAkuti/tiffin`):
@@ -35,7 +36,7 @@ index.json           the app index: `tiffin index add https://raw.githubusercont
 ```sh
 cargo tiffin setup                       # once
 cargo tiffin build                       # target/tiffin/*.tfn, signed with your developer key
-cargo test -p tiffin-otp -p tiffin-age-api  # host tests
+cargo test -p tiffin-otp -p tiffin-age-api -p tiffin-ctap  # host tests
 ```
 
 A build with your own key makes your own apps (other identities, other keys), not Tiffin's.

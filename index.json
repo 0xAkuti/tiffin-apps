@@ -10,6 +10,15 @@
       "source": "github:0xAkuti/tiffin-apps"
     },
     {
+      "app_id": "io.github.0xakuti.tiffin.fido",
+      "description": "A FIDO2 security key: sign in to websites with keys that never leave the device",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "fido",
+      "package": "tiffin-fido",
+      "source": "github:0xAkuti/tiffin-apps"
+    },
+    {
       "app_id": "io.github.0xakuti.tiffin.hello",
       "description": "The SDK's example app: hello, its identity, and sealing a note",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
