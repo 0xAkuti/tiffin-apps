@@ -2,9 +2,9 @@
 //!
 //! Browsers reach it on the FIDO HID interface (WebAuthn, CTAP2 over CTAPHID). Each credential's
 //! P-256 key is derived in the key service for this app and never leaves it (`tiffin-ctap`
-//! explains the credential ids). Registering and signing in need a press of PROG; on a Dabao
-//! the press disconnects USB until it is released, and the browser repeats its request when the
-//! device is back (usb-bao1x `presence.rs` approves that one repeat).
+//! explains the credential ids). Registering and signing in need a touch of the PB1 pin (or a
+//! press of PROG; on a Dabao that disconnects USB until it is released, and the browser repeats
+//! its request when the device is back: usb-bao1x `presence.rs` approves that one repeat).
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ impl ctap2::Keys for DeviceKeys<'_> {
     }
 }
 
-/// Waits for PROG while sending keepalives on `cid` and watching for its CANCEL.
+/// Waits for a touch (or PROG) while sending keepalives on `cid` and watching for its CANCEL.
 struct DeviceUser<'a> {
     app: &'a App,
     cid: u32,
@@ -39,7 +39,7 @@ struct DeviceUser<'a> {
 
 impl ctap2::User for DeviceUser<'_> {
     fn presence(&mut self) -> ctap2::Up {
-        log::info!("press PROG to confirm");
+        log::info!("touch PB1 (or press PROG) to confirm");
         let start = Instant::now();
         loop {
             if start.elapsed() > PRESENCE_TIMEOUT {

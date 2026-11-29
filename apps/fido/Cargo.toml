@@ -18,4 +18,4 @@ permissions = ["keys", "fido", "user-presence"]
 
 [package.metadata.tiffin.host-tool]
 name = "a web browser"
-install = "nothing to install: browsers use security keys directly; press PROG to confirm"
+install = "nothing to install: browsers use security keys directly; touch the PB1 pin (or press PROG) to confirm"
