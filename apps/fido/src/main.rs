@@ -1,4 +1,4 @@
-//! tiffin-fido: a FIDO2 security key (Tiffin `docs/fido.md`).
+//! tiffin-fido: a FIDO2 security key with passkeys (Tiffin `docs/fido.md`).
 //!
 //! Browsers reach it on the FIDO HID interface (WebAuthn, CTAP2 over CTAPHID). Each credential's
 //! P-256 key is derived in the key service for this app and never leaves it (`tiffin-ctap`
@@ -9,6 +9,7 @@
 use std::time::{Duration, Instant};
 
 use tiffin_app::{App, HidError};
+use tiffin_ctap::store::{Store, StoreError};
 use tiffin_ctap::{ctap2, hid};
 
 const PURPOSE: &str = "fido";
@@ -31,13 +32,42 @@ impl ctap2::Keys for DeviceKeys<'_> {
     }
 }
 
+/// The app's sealed records on the device (passkeys, the PIN).
+struct DeviceStore<'a>(&'a App);
+
+fn store_error(e: tiffin_app::DataError) -> StoreError {
+    log::warn!("app data: {:?}", e);
+    match e {
+        tiffin_app::DataError::Full => StoreError::Full,
+        _ => StoreError::Failed,
+    }
+}
+
+impl Store for DeviceStore<'_> {
+    fn read(&mut self, id: u16) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.data_read(id).map(|d| d.map(|d| d.to_vec())).map_err(store_error)
+    }
+    fn write(&mut self, id: u16, data: &[u8]) -> Result<(), StoreError> { self.0.data_write(id, data).map_err(store_error) }
+    fn delete(&mut self, id: u16) -> Result<(), StoreError> {
+        match self.0.data_delete(id) {
+            Ok(()) | Err(tiffin_app::DataError::NotFound) => Ok(()),
+            Err(e) => Err(store_error(e)),
+        }
+    }
+    fn list(&mut self) -> Result<Vec<u16>, StoreError> { self.0.data_list().map_err(store_error) }
+    fn room(&mut self) -> usize { self.0.data_room().unwrap_or(0) }
+}
+
 /// Waits for a touch (or PROG) while sending keepalives on `cid` and watching for its CANCEL.
 struct DeviceUser<'a> {
     app: &'a App,
     cid: u32,
+    start: Instant,
 }
 
 impl ctap2::User for DeviceUser<'_> {
+    fn now_ms(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
+
     fn presence(&mut self) -> ctap2::Up {
         log::info!("touch PB1 (or press PROG) to confirm");
         let start = Instant::now();
@@ -77,7 +107,9 @@ fn send_all(app: &App, reports: &[hid::Report]) {
 
 fn main() -> ! {
     let app = tiffin_app::init();
+    let start = Instant::now();
     let mut h = hid::Hid::new();
+    let mut auth = ctap2::Authenticator::new();
     loop {
         let timeout = if h.receiving() { MSG_TIMEOUT_MS } else { u32::MAX };
         let r = match app.fido_recv(timeout) {
@@ -97,7 +129,8 @@ fn main() -> ! {
             hid::Event::None => {}
             hid::Event::Reply(reports) => send_all(&app, &reports),
             hid::Event::Cbor { cid, data } => {
-                let resp = ctap2::handle(&data, &mut DeviceKeys(&app), &mut DeviceUser { app: &app, cid });
+                let mut user = DeviceUser { app: &app, cid, start };
+                let resp = auth.handle(&data, &mut DeviceKeys(&app), &mut user, &mut DeviceStore(&app));
                 send_all(&app, &hid::packets(cid, hid::CMD_CBOR, &resp));
             }
         }

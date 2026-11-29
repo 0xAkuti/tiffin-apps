@@ -1,7 +1,7 @@
 [package]
 name = "tiffin-fido"
-version = "1.0.0"
-description = "A FIDO2 security key: sign in to websites with keys that never leave the device"
+version = "1.1.0"
+description = "A FIDO2 security key with passkeys: sign in to websites with keys that never leave the device"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -14,7 +14,7 @@ log.workspace = true
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.fido"
-permissions = ["keys", "fido", "user-presence"]
+permissions = ["keys", "fido", "user-presence", "storage"]
 
 [package.metadata.tiffin.host-tool]
 name = "a web browser"
