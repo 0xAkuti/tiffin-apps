@@ -6,15 +6,12 @@
 //!
 //! | Op | Request | Reply on Ok |
 //! | --- | --- | --- |
-//! | 1 info | — | app identity (32) |
-//! | 4 add | name, account (algo u8, digits u8, period u16le, secret 1-64) | — |
-//! | 5 import | name, sealed blob (from the 1.0 app) | — |
-//! | 6 list | — | entries: name, algo u8, digits u8, period u16le |
-//! | 7 remove | name (touch) | — |
-//! | 8 codes | unix time u64le (touch) | entries: name, code u32le, digits u8, seconds left u16le |
+//! | 1 add | name, account (algo u8, digits u8, period u16le, secret 1-64) | — |
+//! | 2 list | — | entries: name, algo u8, digits u8, period u16le |
+//! | 3 remove | name (touch) | — |
+//! | 4 codes | unix time u64le (touch) | entries: name, code u32le, digits u8, seconds left u16le |
 //!
-//! A name is a length byte and 1-32 bytes of UTF-8. Ops 2 (enroll) and 3 (code from a blob)
-//! of the 1.0 app are gone: a blob gave a code without a touch.
+//! A name is a length byte and 1-32 bytes of UTF-8.
 
 use alloc::vec::Vec;
 
@@ -22,28 +19,22 @@ use zeroize::Zeroizing;
 
 use crate::Account;
 
-pub const OP_INFO: u8 = 1;
-pub const OP_ADD: u8 = 4;
-pub const OP_IMPORT: u8 = 5;
-pub const OP_LIST: u8 = 6;
-pub const OP_REMOVE: u8 = 7;
-pub const OP_CODES: u8 = 8;
+pub const OP_ADD: u8 = 1;
+pub const OP_LIST: u8 = 2;
+pub const OP_REMOVE: u8 = 3;
+pub const OP_CODES: u8 = 4;
 
 pub const ST_OK: u8 = 0;
-/// The key service refused (no identity or key).
-pub const ST_NO_KEY: u8 = 3;
-pub const ST_BAD_INPUT: u8 = 4;
-/// The blob isn't this app's on this device, or was changed.
-pub const ST_BAD_BLOB: u8 = 5;
-pub const ST_EXISTS: u8 = 6;
-pub const ST_NOT_FOUND: u8 = 7;
-pub const ST_FULL: u8 = 8;
+pub const ST_BAD_INPUT: u8 = 1;
+pub const ST_EXISTS: u8 = 2;
+pub const ST_NOT_FOUND: u8 = 3;
+pub const ST_FULL: u8 = 4;
 /// Nobody touched the device in time.
-pub const ST_NO_TOUCH: u8 = 9;
+pub const ST_NO_TOUCH: u8 = 5;
 /// The time is too far from the device's count; the reply carries the difference (i64le, s).
-pub const ST_TIME: u8 = 10;
-/// The device's storage failed.
-pub const ST_STORAGE: u8 = 11;
+pub const ST_TIME: u8 = 6;
+/// The device's storage failed (or the device has no keys yet).
+pub const ST_STORAGE: u8 = 7;
 
 pub const MAX_NAME: usize = 32;
 /// Accounts per device: replies stay under the router's 2048 bytes, and passkeys keep room.
@@ -57,21 +48,13 @@ pub enum StoreError {
     Failed,
 }
 
-pub enum UnsealError {
-    BadBlob,
-    NoKey,
-}
-
 /// What the vault needs from the device.
 pub trait Device {
-    fn identity(&mut self) -> Option<[u8; 32]>;
     fn read(&mut self, id: u16) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError>;
     fn write(&mut self, id: u16, data: &[u8]) -> Result<(), StoreError>;
     fn delete(&mut self, id: u16) -> Result<(), StoreError>;
     /// Record ids, ascending.
     fn list(&mut self) -> Result<Vec<u16>, StoreError>;
-    /// A 1.0 blob's account record.
-    fn unseal(&mut self, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, UnsealError>;
     /// Waits for a touch; true if there was one.
     fn presence(&mut self) -> bool;
     /// Milliseconds since some fixed point (the app's start).
@@ -127,12 +110,7 @@ impl Vault {
     pub fn handle(&mut self, p: &[u8], dev: &mut impl Device) -> Vec<u8> {
         let Some((&op, data)) = p.split_first() else { return alloc::vec![ST_BAD_INPUT] };
         let r = match op {
-            OP_INFO if data.is_empty() => match dev.identity() {
-                Some(id) => Ok([&[ST_OK][..], &id].concat()),
-                None => Err(ST_NO_KEY),
-            },
-            OP_ADD => self.add(data, dev, false),
-            OP_IMPORT => self.add(data, dev, true),
+            OP_ADD => self.add(data, dev),
             OP_LIST if data.is_empty() => self.list(dev),
             OP_REMOVE => self.remove(data, dev),
             OP_CODES if data.len() == 8 => self.codes(u64::from_le_bytes(data.try_into().unwrap()), dev),
@@ -154,18 +132,10 @@ impl Vault {
         Ok(out)
     }
 
-    fn add(&mut self, data: &[u8], dev: &mut impl Device, sealed: bool) -> Result<Vec<u8>, u8> {
-        let (name, rest) = split_name(data).ok_or(ST_BAD_INPUT)?;
-        let account: Zeroizing<Vec<u8>> = if sealed {
-            dev.unseal(rest).map_err(|e| match e {
-                UnsealError::BadBlob => ST_BAD_BLOB,
-                UnsealError::NoKey => ST_NO_KEY,
-            })?
-        } else {
-            Zeroizing::new(rest.to_vec())
-        };
-        if Account::parse(&account).is_none() {
-            return Err(if sealed { ST_BAD_BLOB } else { ST_BAD_INPUT });
+    fn add(&mut self, data: &[u8], dev: &mut impl Device) -> Result<Vec<u8>, u8> {
+        let (name, account) = split_name(data).ok_or(ST_BAD_INPUT)?;
+        if Account::parse(account).is_none() {
+            return Err(ST_BAD_INPUT);
         }
         let ids = dev.list().map_err(store_status)?;
         let entries = Self::entries(dev)?;
@@ -176,7 +146,7 @@ impl Vault {
             return Err(ST_FULL);
         }
         let id = (1..=u16::MAX).find(|i| !ids.contains(i)).ok_or(ST_FULL)?;
-        dev.write(id, &record(name, &account)).map_err(store_status)?;
+        dev.write(id, &record(name, account)).map_err(store_status)?;
         Ok(alloc::vec![ST_OK])
     }
 
@@ -262,7 +232,6 @@ mod tests {
     }
 
     impl Device for Fake {
-        fn identity(&mut self) -> Option<[u8; 32]> { Some([7; 32]) }
         fn read(&mut self, id: u16) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
             Ok(self.recs.get(&id).cloned().map(Zeroizing::new))
         }
@@ -275,13 +244,6 @@ mod tests {
             Ok(())
         }
         fn list(&mut self) -> Result<Vec<u16>, StoreError> { Ok(self.recs.keys().copied().collect()) }
-        fn unseal(&mut self, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, UnsealError> {
-            // the fake's "sealing": 0x5e then the record
-            match blob.split_first() {
-                Some((0x5e, r)) => Ok(Zeroizing::new(r.to_vec())),
-                _ => Err(UnsealError::BadBlob),
-            }
-        }
         fn presence(&mut self) -> bool {
             self.touches += 1;
             self.touch
@@ -309,7 +271,7 @@ mod tests {
         let (mut v, mut d) = (Vault::new(), Fake { touch: true, ..Fake::default() });
         assert_eq!(v.handle(&named(OP_ADD, "github", &acct(8)), &mut d), [ST_OK]);
         assert_eq!(v.handle(&named(OP_ADD, "github", &acct(6)), &mut d), [ST_EXISTS]);
-        assert_eq!(v.handle(&named(OP_IMPORT, "work", &[&[0x5e][..], &acct(6)].concat()), &mut d), [ST_OK]);
+        assert_eq!(v.handle(&named(OP_ADD, "work", &acct(6)), &mut d), [ST_OK]);
         assert_eq!(d.touches, 0, "adding needs no touch");
         let l = v.handle(&[OP_LIST], &mut d);
         assert_eq!(l, [&[ST_OK, 6][..], b"github", &[1, 8, 30, 0, 4], b"work", &[1, 6, 30, 0]].concat());
@@ -371,10 +333,8 @@ mod tests {
         assert_eq!(v.handle(&named(OP_ADD, &"x".repeat(33), &acct(6)), &mut d), [ST_BAD_INPUT]);
         assert_eq!(v.handle(&[OP_ADD, 2, 0xff, 0xfe, 1, 6, 30, 0, 1], &mut d), [ST_BAD_INPUT], "not UTF-8");
         assert_eq!(v.handle(&named(OP_ADD, "a", &[1, 9, 30, 0, 1]), &mut d), [ST_BAD_INPUT]);
-        assert_eq!(v.handle(&named(OP_IMPORT, "a", &[0x11, 1, 6, 30, 0, 1]), &mut d), [ST_BAD_BLOB]);
-        assert_eq!(v.handle(&named(OP_IMPORT, "a", &[0x5e, 1, 9, 30, 0, 1]), &mut d), [ST_BAD_BLOB]);
-        assert_eq!(v.handle(&[2, 1, 6, 30, 0, 1], &mut d), [ST_BAD_INPUT], "1.0 enroll is gone");
-        assert_eq!(v.handle(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 1], &mut d), [ST_BAD_INPUT], "1.0 code is gone");
+        assert_eq!(v.handle(&[9], &mut d), [ST_BAD_INPUT], "unknown op");
+        assert_eq!(v.handle(&[OP_LIST, 0], &mut d), [ST_BAD_INPUT], "list takes nothing");
         assert_eq!(codes(&mut v, &mut d, 0), [ST_OK], "no accounts: nothing to touch for");
         assert_eq!(d.touches, 0);
         assert!(d.recs.is_empty());

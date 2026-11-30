@@ -1,18 +1,16 @@
 //! tiffin-totp: RFC 6238 one-time codes (Tiffin `docs/totp.md`).
 //!
-//! Accounts live in this app's storage on the device, sealed under its identity; a host program
+//! Accounts live in this app's storage on the device, sealed under its identity; `tiffin totp`
 //! adds them and asks for codes with the current time (the Dabao has no battery-backed clock).
 //! A code, and removing an account, need a touch of PB1 (or a press of PROG). `tiffin-otp`
 //! `vault` has the protocol and the clock check.
 
 use std::time::{Duration, Instant};
 
-use tiffin_app::{App, DataError, HidError, KeyError};
-use tiffin_otp::vault::{Device, StoreError, UnsealError, Vault};
+use tiffin_app::{App, DataError, HidError};
+use tiffin_otp::vault::{Device, StoreError, Vault};
 use zeroize::Zeroizing;
 
-/// The 1.0 app sealed accounts under this purpose; `import` opens those blobs.
-const PURPOSE: &str = "totp";
 /// How long a request waits for a touch (the host waits 30 s).
 const PRESENCE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -30,9 +28,6 @@ fn store_error(e: DataError) -> StoreError {
 }
 
 impl Device for Dabao<'_> {
-    fn identity(&mut self) -> Option<[u8; 32]> {
-        self.app.identity().ok().filter(|i| i.verified()).map(|i| i.identity)
-    }
     fn read(&mut self, id: u16) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
         self.app.data_read(id).map_err(store_error)
     }
@@ -44,12 +39,6 @@ impl Device for Dabao<'_> {
         }
     }
     fn list(&mut self) -> Result<Vec<u16>, StoreError> { self.app.data_list().map_err(store_error) }
-    fn unseal(&mut self, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, UnsealError> {
-        self.app.unseal(PURPOSE, blob).map_err(|e| match e {
-            KeyError::BadInput => UnsealError::BadBlob,
-            _ => UnsealError::NoKey,
-        })
-    }
     fn presence(&mut self) -> bool {
         log::info!("touch PB1 (or press PROG) for the codes");
         match self.app.wait_for_press(PRESENCE_TIMEOUT.as_millis() as u32) {
