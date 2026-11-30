@@ -29,7 +29,7 @@
     },
     {
       "app_id": "io.github.0xakuti.tiffin.totp",
-      "description": "One-time codes (TOTP) from secrets only this device can open",
+      "description": "One-time codes (TOTP): accounts kept on the device, each code needs a touch",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
       "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "totp",

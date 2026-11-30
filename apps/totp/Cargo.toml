@@ -1,7 +1,7 @@
 [package]
 name = "tiffin-totp"
-version = "1.0.0"
-description = "One-time codes (TOTP) from secrets only this device can open"
+version = "1.1.0"
+description = "One-time codes (TOTP): accounts kept on the device, each code needs a touch"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,10 +11,11 @@ homepage.workspace = true
 tiffin-app.workspace = true
 tiffin-otp = { path = "../../libs/tiffin-otp" }
 log.workspace = true
+zeroize.workspace = true
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.totp"
-permissions = ["keys", "usb-frames"]
+permissions = ["keys", "usb-frames", "user-presence", "storage"]
 
 [package.metadata.tiffin.host-tool]
 name = "tiffin-totp"

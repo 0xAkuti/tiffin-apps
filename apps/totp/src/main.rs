@@ -1,64 +1,72 @@
 //! tiffin-totp: RFC 6238 one-time codes (Tiffin `docs/totp.md`).
 //!
-//! The app keeps no secrets of its own. At enrollment the host sends an account's secret; the
-//! app has the key service seal it under this app's identity (`TiffinSeal`, purpose `totp`) and
-//! returns the blob, which the host stores. For a code, the host sends the blob and the current
-//! time (the Dabao has no battery-backed clock); the app unseals it, computes the code and
-//! forgets the secret. A blob is useless anywhere but in this app on this device.
-//!
-//! Frames (USB router, app `io.github.0xakuti.tiffin.totp`), request `op` + data, reply `status` + data:
-//!
-//! | Op | Request | Reply on Ok |
-//! | --- | --- | --- |
-//! | 1 info | — | app identity (32): the host pins it before sending a secret |
-//! | 2 enroll | algo u8 (1 SHA-1, 2 SHA-256, 3 SHA-512), digits u8 (6-8), period u16le (s), secret (1-64) | sealed blob |
-//! | 3 code | unix time u64le, blob | code u32le, digits u8, seconds left in the period u16le |
-//!
-//! Status: 0 ok, 3 no key (key service refused), 4 bad input, 5 bad blob (not ours, tampered).
+//! Accounts live in this app's storage on the device, sealed under its identity; a host program
+//! adds them and asks for codes with the current time (the Dabao has no battery-backed clock).
+//! A code, and removing an account, need a touch of PB1 (or a press of PROG). `tiffin-otp`
+//! `vault` has the protocol and the clock check.
 
-use tiffin_app::{App, KeyError};
-use tiffin_otp::Account;
+use std::time::{Duration, Instant};
 
+use tiffin_app::{App, DataError, HidError, KeyError};
+use tiffin_otp::vault::{Device, StoreError, UnsealError, Vault};
+use zeroize::Zeroizing;
+
+/// The 1.0 app sealed accounts under this purpose; `import` opens those blobs.
 const PURPOSE: &str = "totp";
-const OP_INFO: u8 = 1;
-const OP_ENROLL: u8 = 2;
-const OP_CODE: u8 = 3;
-const ST_OK: u8 = 0;
-const ST_NO_KEY: u8 = 3;
-const ST_BAD_INPUT: u8 = 4;
-const ST_BAD_BLOB: u8 = 5;
+/// How long a request waits for a touch (the host waits 30 s).
+const PRESENCE_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn handle(app: &App, p: &[u8]) -> Vec<u8> {
-    match (p.first(), p.len()) {
-        (Some(&OP_INFO), 1) => match app.identity() {
-            Ok(id) if id.verified() => [&[ST_OK][..], &id.identity].concat(),
-            _ => vec![ST_NO_KEY],
-        },
-        (Some(&OP_ENROLL), _) => {
-            let Some(acct) = Account::parse(&p[1..]) else { return vec![ST_BAD_INPUT] };
-            drop(acct);
-            match app.seal(PURPOSE, &p[1..]) {
-                Ok(blob) => [&[ST_OK][..], &blob].concat(),
-                Err(_) => vec![ST_NO_KEY],
+struct Dabao<'a> {
+    app: &'a App,
+    start: Instant,
+}
+
+fn store_error(e: DataError) -> StoreError {
+    log::warn!("app data: {:?}", e);
+    match e {
+        DataError::Full => StoreError::Full,
+        _ => StoreError::Failed,
+    }
+}
+
+impl Device for Dabao<'_> {
+    fn identity(&mut self) -> Option<[u8; 32]> {
+        self.app.identity().ok().filter(|i| i.verified()).map(|i| i.identity)
+    }
+    fn read(&mut self, id: u16) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        self.app.data_read(id).map_err(store_error)
+    }
+    fn write(&mut self, id: u16, data: &[u8]) -> Result<(), StoreError> { self.app.data_write(id, data).map_err(store_error) }
+    fn delete(&mut self, id: u16) -> Result<(), StoreError> {
+        match self.app.data_delete(id) {
+            Ok(()) | Err(DataError::NotFound) => Ok(()),
+            Err(e) => Err(store_error(e)),
+        }
+    }
+    fn list(&mut self) -> Result<Vec<u16>, StoreError> { self.app.data_list().map_err(store_error) }
+    fn unseal(&mut self, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, UnsealError> {
+        self.app.unseal(PURPOSE, blob).map_err(|e| match e {
+            KeyError::BadInput => UnsealError::BadBlob,
+            _ => UnsealError::NoKey,
+        })
+    }
+    fn presence(&mut self) -> bool {
+        log::info!("touch PB1 (or press PROG) for the codes");
+        match self.app.wait_for_press(PRESENCE_TIMEOUT.as_millis() as u32) {
+            Ok(()) => true,
+            Err(HidError::Timeout) => false,
+            Err(e) => {
+                log::warn!("can't ask for a touch: {:?}", e);
+                false
             }
         }
-        (Some(&OP_CODE), n) if n > 9 => {
-            let t = u64::from_le_bytes(p[1..9].try_into().unwrap());
-            let plain = match app.unseal(PURPOSE, &p[9..]) {
-                Ok(v) => v,
-                Err(KeyError::BadInput) => return vec![ST_BAD_BLOB],
-                Err(_) => return vec![ST_NO_KEY],
-            };
-            let Some(acct) = Account::parse(&plain) else { return vec![ST_BAD_BLOB] };
-            drop(plain);
-            let (code, left) = acct.code(t);
-            [&[ST_OK][..], &code.to_le_bytes(), &[acct.digits], &left.to_le_bytes()].concat()
-        }
-        _ => vec![ST_BAD_INPUT],
     }
+    fn now_ms(&self) -> u64 { self.start.elapsed().as_millis() as u64 }
 }
 
 fn main() -> ! {
     let app = tiffin_app::init();
-    app.serve(handle)
+    let start = Instant::now();
+    let mut vault = Vault::new();
+    app.serve(move |app, p| vault.handle(p, &mut Dabao { app, start }))
 }

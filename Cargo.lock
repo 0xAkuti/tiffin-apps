@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-otp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hmac",
  "sha1",
@@ -727,11 +727,12 @@ dependencies = [
 
 [[package]]
 name = "tiffin-totp"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
  "tiffin-otp",
+ "zeroize",
 ]
 
 [[package]]
