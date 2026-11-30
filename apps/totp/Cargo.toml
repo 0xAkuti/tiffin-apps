@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-totp"
-version = "1.2.0"
+version = "1.2.1"
 description = "One-time codes (TOTP): accounts kept on the device, each code needs a touch"
 edition.workspace = true
 license.workspace = true
@@ -18,6 +18,52 @@ id = "io.github.0xakuti.tiffin.totp"
 permissions = ["keys", "usb-frames", "user-presence", "storage"]
 ram = "288K"
 
-[package.metadata.tiffin.host-tool]
-name = "tiffin-totp"
-install = "comes with the tiffin CLI (tiffin-totp --help)"
+# the computer side: `tiffin totp add|code|list|remove` (Tiffin docs/app-commands.md)
+[package.metadata.tiffin.cli]
+name = "totp"
+about = "one-time login codes; the accounts stay on the Dabao, each code needs a touch"
+
+[package.metadata.tiffin.cli.errors]
+3 = "the key service refused (no identity or key)"
+4 = "the TOTP app refused the request"
+6 = "an account with this name exists; remove it first"
+7 = "no such account (tiffin totp list)"
+8 = "the device has no room for more accounts"
+9 = "nobody touched the device"
+10 = "this computer's clock is more than a minute away from the time the device was given first since it started: fix the clock, or replug the Dabao if that earlier time was wrong"
+11 = "the device's storage failed"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "add"
+help = "add an account: a NAME and the base32 SECRET the service shows (asked for if left out)"
+args = [
+    { name = "name", type = "text", max = 32 },
+    { name = "secret", type = "base32", min = 1, max = 64, secret = true },
+    { name = "algo", type = "choice", option = true, default = "sha1", choices = { sha1 = 1, sha256 = 2, sha512 = 3 } },
+    { name = "digits", type = "int", option = true, default = 6, min = 6, max = 8 },
+    { name = "period", type = "int", option = true, default = 30, min = 1, max = 65535 },
+]
+request = [{ u8 = 4 }, { str8 = "name" }, { u8 = "algo" }, { u8 = "digits" }, { u16 = "period" }, { bytes = "secret" }]
+done = "added {name}: kept on the device; nothing is stored on this computer"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "code"
+help = "the current codes (touch the device when asked); NAMEs: only these"
+touch = true
+args = [{ name = "names", type = "text", many = true, filter = "name" }]
+request = [{ u8 = 8 }, { u64 = "@now" }]
+reply = { each = [{ str8 = "name" }, { u32 = "code" }, { u8 = "digits" }, { u16 = "left" }], show = "{name:24} {code:0digits}  ({left}s)", empty = "no accounts on the device (tiffin totp add)" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "list"
+help = "the accounts on the device"
+request = [{ u8 = 6 }]
+reply = { each = [{ str8 = "name" }, { u8 = "algo", names = { 1 = "sha1", 2 = "sha256", 3 = "sha512" } }, { u8 = "digits" }, { u16 = "period" }], show = "{name:24} {algo} {digits} digits / {period}s", empty = "no accounts on the device (tiffin totp add)" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "remove"
+help = "remove an account (touch the device when asked)"
+touch = true
+args = [{ name = "name", type = "text", max = 32 }]
+request = [{ u8 = 7 }, { str8 = "name" }]
+done = "removed {name}"
