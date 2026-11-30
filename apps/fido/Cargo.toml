@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-fido"
-version = "2.0.0"
+version = "2.1.0"
 description = "A FIDO2 security key with passkeys: sign in to websites with keys that never leave the device"
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,8 @@ log.workspace = true
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.fido"
+title = "Security key"
+about = "Sign in to websites with a touch: a security key with passkeys."
 permissions = ["keys", "fido", "user-presence", "storage"]
 ram = "336K"
 

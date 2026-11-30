@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-hello"
-version = "2.0.0"
+version = "2.1.0"
 description = "The SDK's example app: hello, its identity, and sealing a note"
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,8 @@ log.workspace = true
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.hello"
+title = "Hello"
+about = "The SDK's example app: says hello, and seals notes only this Dabao can open."
 permissions = ["keys", "usb-frames"]
 ram = "192K"
 

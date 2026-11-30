@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-totp"
-version = "2.0.0"
+version = "2.1.0"
 description = "One-time codes (TOTP): accounts kept on the device, each code needs a touch"
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,8 @@ zeroize.workspace = true
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.totp"
+title = "Authenticator"
+about = "Sign-in codes for 2-step login. Your accounts stay on the Dabao, and each code needs a touch."
 permissions = ["keys", "usb-frames", "user-presence", "storage"]
 ram = "288K"
 
@@ -34,19 +36,21 @@ about = "one-time login codes; the accounts stay on the Dabao, each code needs a
 
 [[package.metadata.tiffin.cli.commands]]
 name = "add"
+label = "Add account"
 help = "add an account: a NAME and the base32 SECRET the service shows (asked for if left out)"
 args = [
-    { name = "name", type = "text", max = 32 },
-    { name = "secret", type = "base32", min = 1, max = 64, secret = true },
-    { name = "algo", type = "choice", option = true, default = "sha1", choices = { sha1 = 1, sha256 = 2, sha512 = 3 } },
-    { name = "digits", type = "int", option = true, default = 6, min = 6, max = 8 },
-    { name = "period", type = "int", option = true, default = 30, min = 1, max = 65535 },
+    { name = "name", type = "text", max = 32, label = "Name", placeholder = "e.g. GitHub" },
+    { name = "secret", type = "base32", min = 1, max = 64, secret = true, label = "Secret key", placeholder = "the key the website shows when you turn on 2-step login" },
+    { name = "algo", type = "choice", option = true, default = "sha1", choices = { sha1 = 1, sha256 = 2, sha512 = 3 }, label = "Algorithm" },
+    { name = "digits", type = "int", option = true, default = 6, min = 6, max = 8, label = "Digits" },
+    { name = "period", type = "int", option = true, default = 30, min = 1, max = 65535, label = "Seconds per code" },
 ]
 request = [{ u8 = 1 }, { str8 = "name" }, { u8 = "algo" }, { u8 = "digits" }, { u16 = "period" }, { bytes = "secret" }]
 done = "added {name}: kept on the device; nothing is stored on this computer"
 
 [[package.metadata.tiffin.cli.commands]]
 name = "code"
+label = "Show codes"
 help = "the current codes (touch the device when asked); NAMEs: only these"
 touch = true
 args = [{ name = "names", type = "text", many = true, filter = "name" }]
@@ -55,14 +59,30 @@ reply = { each = [{ str8 = "name" }, { u32 = "code" }, { u8 = "digits" }, { u16 
 
 [[package.metadata.tiffin.cli.commands]]
 name = "list"
+label = "Accounts"
 help = "the accounts on the device"
 request = [{ u8 = 2 }]
 reply = { each = [{ str8 = "name" }, { u8 = "algo", names = { 1 = "sha1", 2 = "sha256", 3 = "sha512" } }, { u8 = "digits" }, { u16 = "period" }], show = "{name:24} {algo} {digits} digits / {period}s", empty = "no accounts on the device (tiffin totp add)" }
 
 [[package.metadata.tiffin.cli.commands]]
 name = "remove"
+label = "Remove"
 help = "remove an account (touch the device when asked)"
 touch = true
 args = [{ name = "name", type = "text", max = 32 }]
 request = [{ u8 = 3 }, { str8 = "name" }]
 done = "removed {name}"
+
+# what the tiffin TUI shows: the accounts, codes after a touch, add and remove
+[package.metadata.tiffin.screen]
+list = "list"
+key = "name"
+columns = [
+    { field = "name", label = "Account" },
+    { field = "code", label = "Code", pad = "digits" },
+    { field = "left", label = "", countdown = true },
+]
+refresh = { command = "code", label = "Show codes" }
+add = "add"
+actions = [{ command = "remove", arg = "name", label = "Remove", confirm = "Remove {name}? Its codes stop working on this Dabao." }]
+empty = "No accounts yet. Add the secret key a website shows you when you turn on 2-step login."
