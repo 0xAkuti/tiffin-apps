@@ -1,8 +1,10 @@
-//! RFC 4226 / RFC 6238 one-time codes, and the account record the Tiffin TOTP app seals
-//! (Tiffin `docs/totp.md`).
+//! RFC 4226 / RFC 6238 one-time codes, the account record, and the Tiffin TOTP app's
+//! accounts on the device (`vault`, Tiffin `docs/totp.md`).
 
 #![no_std]
 extern crate alloc;
+
+pub mod vault;
 
 use alloc::vec::Vec;
 
