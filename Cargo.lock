@@ -667,9 +667,10 @@ version = "0.1.0"
 [[package]]
 name = "tiffin-app"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#926d166a6e3fdb3b35706f7cb3256b7fbe097c72"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#31c54e944e60dc6f737d905868c6363dd8a5c2e4"
 dependencies = [
  "log",
+ "tiffin-dlmalloc",
  "tiffin-manifest",
  "xous",
  "xous-api-log",
@@ -691,6 +692,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-dlmalloc"
+version = "0.1.0"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#31c54e944e60dc6f737d905868c6363dd8a5c2e4"
+
+[[package]]
 name = "tiffin-fido"
 version = "1.2.0"
 dependencies = [
@@ -710,7 +716,7 @@ dependencies = [
 [[package]]
 name = "tiffin-manifest"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#926d166a6e3fdb3b35706f7cb3256b7fbe097c72"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#31c54e944e60dc6f737d905868c6363dd8a5c2e4"
 dependencies = [
  "digest",
 ]
@@ -723,6 +729,14 @@ dependencies = [
  "sha1",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "tiffin-ramtest"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
 ]
 
 [[package]]

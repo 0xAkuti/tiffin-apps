@@ -1,0 +1,18 @@
+[package]
+name = "tiffin-ramtest"
+version = "1.0.0"
+description = "Test app: takes and gives back RAM on request, to check the device's RAM limits"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+tiffin-app.workspace = true
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.ramtest"
+permissions = ["usb-frames"]
+ram = "256K"
