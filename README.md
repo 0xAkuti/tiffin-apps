@@ -6,17 +6,18 @@ repository is also the example of how an app repository is laid out.
 | App | Id | What it does | On the computer |
 | --- | --- | --- | --- |
 | [age](apps/age) | `io.github.0xakuti.tiffin.age` | decrypts [age](https://age-encryption.org) files with a key that never leaves the device | `age -d -i tiffin.txt` with `age-plugin-tiffin` |
-| [totp](apps/totp) | `io.github.0xakuti.tiffin.totp` | one-time login codes; accounts stay on the device, each code needs a touch | `tiffin-totp` |
-| [fido](apps/fido) | `io.github.0xakuti.tiffin.fido` | a FIDO2 security key: register and sign in to websites, confirmed with PROG | a web browser |
-| [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `apps/hello/host/tiffin-hello.py` |
+| [totp](apps/totp) | `io.github.0xakuti.tiffin.totp` | one-time login codes; accounts stay on the device, each code needs a touch | `tiffin totp ...` (declared commands) |
+| [fido](apps/fido) | `io.github.0xakuti.tiffin.fido` | a FIDO2 security key with passkeys, confirmed with a touch | a web browser |
+| [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `tiffin hello ...` (declared commands) |
+| [ramtest](apps/ramtest) | `io.github.0xakuti.tiffin.ramtest` | a test app that takes and gives back RAM | `tiffin dev send` |
 
 Install (with the [tiffin CLI](https://github.com/0xAkuti/tiffin): `pipx install git+https://github.com/0xAkuti/tiffin`):
 
 ```sh
 tiffin search
 tiffin install totp          # by name from index.json, checked against the developer it names
-tiffin-totp add github JBSWY3DPEHPK3PXP
-tiffin-totp code
+tiffin totp add github JBSWY3DPEHPK3PXP
+tiffin totp code
 ```
 
 All apps are signed with the Tiffin developer key `f8d612f1838b9601`
@@ -40,7 +41,11 @@ cargo test -p tiffin-otp -p tiffin-age-api -p tiffin-ctap  # host tests
 ```
 
 A build with your own key makes your own apps (other identities, other keys), not Tiffin's.
-To check a release against this source: `cargo tiffin verify tiffin-totp-1.1.0.tfn -p tiffin-totp`.
+To check a release against this source: `cargo tiffin verify tiffin-totp-2.0.0.tfn -p tiffin-totp`.
+
+Each app declares in its `Cargo.toml` the RAM it holds (`ram`) and how the computer uses it:
+its commands (`[package.metadata.tiffin.cli]`, run as `tiffin APP ...`) or an adapter (`age-plugin`,
+`browser`).
 
 Release: push a `v*` tag; the workflow builds with the `TIFFIN_DEVELOPER_KEY` secret, checks
 that `index.json` names the key that signed the packages, and publishes them.
