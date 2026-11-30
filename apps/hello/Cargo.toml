@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-hello"
-version = "1.0.0"
+version = "2.0.0"
 description = "The SDK's example app: hello, its identity, and sealing a note"
 edition.workspace = true
 license.workspace = true
@@ -14,3 +14,41 @@ log.workspace = true
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.hello"
 permissions = ["keys", "usb-frames"]
+ram = "192K"
+
+# The app's commands on the computer: `tiffin hello hello NAME` and so on, set up by
+# `tiffin install` (no program to write or install; Tiffin docs/app-commands.md).
+[package.metadata.tiffin.cli]
+name = "hello"
+about = "the SDK's example app"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the app didn't understand the request"
+2 = "the key service refused (is the device set up? tiffin setup)"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "hello"
+help = "say hello"
+args = [{ name = "name", type = "text", default = "world" }]
+request = [{ u8 = 1 }, { bytes = "name" }]
+reply = { one = [{ text = "greeting" }], show = "{greeting}" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "identity"
+help = "this app's identity"
+request = [{ u8 = 2 }]
+reply = { one = [{ bytes = "identity" }], show = "{identity}" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "seal"
+help = "seal a secret: only this app on this device can open the blob"
+args = [{ name = "secret", type = "text", max = 256, secret = true }]
+request = [{ u8 = 3 }, { bytes = "secret" }]
+reply = { one = [{ bytes = "blob" }], show = "{blob}" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "unseal"
+help = "open a blob from seal"
+args = [{ name = "blob", type = "hex", max = 512 }]
+request = [{ u8 = 4 }, { bytes = "blob" }]
+reply = { one = [{ text = "secret" }], show = "{secret}" }
