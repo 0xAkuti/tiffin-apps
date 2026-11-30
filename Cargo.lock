@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-age"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chacha20poly1305",
  "hkdf",
@@ -698,7 +698,7 @@ source = "git+https://github.com/0xAkuti/tiffin-sdk#31c54e944e60dc6f737d905868c6
 
 [[package]]
 name = "tiffin-fido"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "log",
  "tiffin-app",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-totp"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "tiffin-app",
