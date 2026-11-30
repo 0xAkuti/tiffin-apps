@@ -74,6 +74,9 @@ pub const ID_LEN: usize = 1 + 32 + 16;
 
 const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
+/// Backup eligible and backed up: the device's keys come from recovery words.
+const FLAG_BE: u8 = 0x08;
+const FLAG_BS: u8 = 0x10;
 const FLAG_AT: u8 = 0x40;
 
 pub const MIN_PIN_LENGTH: usize = 4;
@@ -226,6 +229,8 @@ enum Enumeration {
 /// The authenticator. One per app run: the PIN key agreement, the pinUvAuthToken and the
 /// state of multi-step commands live here, never on the device.
 pub struct Authenticator {
+    /// FLAG_BE | FLAG_BS when the device's keys come from recovery words, else 0.
+    backup: u8,
     key_agreement: Option<KeyAgreement>,
     token: Option<Token>,
     failures: u8,
@@ -239,8 +244,14 @@ impl Default for Authenticator {
 
 impl Authenticator {
     pub fn new() -> Self {
-        Authenticator { key_agreement: None, token: None, failures: 0, next: None, enumeration: None }
+        Authenticator { backup: 0, key_agreement: None, token: None, failures: 0, next: None, enumeration: None }
     }
+
+    /// Whether credentials are reported as backed up (flags BE and BS): the device's keys come
+    /// from recovery words, so a device set up with the same words has them too. Set before each
+    /// request (setup may happen while the app runs); it can't change while credentials exist,
+    /// since only a reset, which ends them all, changes how the keys are made.
+    pub fn set_backup(&mut self, backed_up: bool) { self.backup = if backed_up { FLAG_BE | FLAG_BS } else { 0 }; }
 
     /// Handles one CTAP2 request (command byte + CBOR); returns status byte + CBOR.
     pub fn handle(&mut self, req: &[u8], keys: &mut impl Keys, user: &mut impl User, st: &mut impl Store) -> Vec<u8> {
@@ -561,7 +572,7 @@ impl Authenticator {
 
         let mut auth = Vec::with_capacity(37 + 16 + 2 + ID_LEN + 77);
         auth.extend_from_slice(&rp_hash);
-        auth.push(FLAG_UP | FLAG_AT | if uv { FLAG_UV } else { 0 });
+        auth.push(FLAG_UP | FLAG_AT | if uv { FLAG_UV } else { 0 } | self.backup);
         auth.extend_from_slice(&0u32.to_be_bytes());
         auth.extend_from_slice(&AAGUID);
         auth.extend_from_slice(&(ID_LEN as u16).to_be_bytes());
@@ -609,7 +620,7 @@ impl Authenticator {
         if up {
             presence(env.user)?;
         }
-        let flags = if up { FLAG_UP } else { 0 } | if uv { FLAG_UV } else { 0 };
+        let flags = if up { FLAG_UP } else { 0 } | if uv { FLAG_UV } else { 0 } | self.backup;
         let total = found.len();
         let first = found.remove(0);
         let resp = assertion(env.keys, &rp_hash, &cdh, flags, &first, uv, (total > 1).then_some(total))?;

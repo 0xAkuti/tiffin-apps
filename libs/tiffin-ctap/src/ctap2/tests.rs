@@ -240,6 +240,25 @@ fn register_then_sign_in() {
 }
 
 #[test]
+fn backed_up_flags_when_the_device_has_recovery_words() {
+    let mut d = Dev::new();
+    d.a.set_backup(true);
+    let (id, vk, flags) = registered(&d.call(&make_req("example.com", b"u1", &[], vec![]), &mut yes()), "example.com");
+    assert_eq!(flags, FLAG_UP | FLAG_AT | FLAG_BE | FLAG_BS);
+    let v = d.ok(&get_req("example.com", &[&id], vec![]));
+    assert_eq!(asserted(&v, Some(&vk)).1, FLAG_UP | FLAG_BE | FLAG_BS);
+    // discoverable, through getNextAssertion too
+    for user in [&b"u2"[..], b"u3"] {
+        registered(&d.call(&make_req("example.com", user, &[], vec![rk()]), &mut yes()), "example.com");
+    }
+    let v = d.ok(&get_req("example.com", &[], vec![]));
+    let (_, flags, _, n) = asserted(&v, None);
+    assert_eq!((flags, n), (FLAG_UP | FLAG_BE | FLAG_BS, Some(2)));
+    let next = d.ok(&[CMD_GET_NEXT_ASSERTION]);
+    assert_eq!(asserted(&next, None).1, FLAG_UP | FLAG_BE | FLAG_BS);
+}
+
+#[test]
 fn version_one_ids_work_until_a_reset() {
     let mut d = Dev::new();
     let rp_hash = sha256(&[b"a.example"]);
