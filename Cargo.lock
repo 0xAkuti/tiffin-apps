@@ -667,7 +667,7 @@ version = "0.1.0"
 [[package]]
 name = "tiffin-app"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#bee86a1c343a46c204be363002b2615836786fa1"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#926d166a6e3fdb3b35706f7cb3256b7fbe097c72"
 dependencies = [
  "log",
  "tiffin-manifest",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-fido"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -710,7 +710,7 @@ dependencies = [
 [[package]]
 name = "tiffin-manifest"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#bee86a1c343a46c204be363002b2615836786fa1"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#926d166a6e3fdb3b35706f7cb3256b7fbe097c72"
 dependencies = [
  "digest",
 ]

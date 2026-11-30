@@ -130,6 +130,7 @@ fn main() -> ! {
             hid::Event::Reply(reports) => send_all(&app, &reports),
             hid::Event::Cbor { cid, data } => {
                 let mut user = DeviceUser { app: &app, cid, start };
+                auth.set_backup(app.identity().map_or(false, |id| id.device_has_recovery_words()));
                 let resp = auth.handle(&data, &mut DeviceKeys(&app), &mut user, &mut DeviceStore(&app));
                 send_all(&app, &hid::packets(cid, hid::CMD_CBOR, &resp));
             }
