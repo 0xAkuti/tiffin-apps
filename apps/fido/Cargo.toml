@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-fido"
-version = "1.3.0"
+version = "1.3.1"
 description = "A FIDO2 security key with passkeys: sign in to websites with keys that never leave the device"
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,5 @@ id = "io.github.0xakuti.tiffin.fido"
 permissions = ["keys", "fido", "user-presence", "storage"]
 ram = "336K"
 
-[package.metadata.tiffin.host-tool]
-name = "a web browser"
-install = "nothing to install: browsers use security keys directly; touch the PB1 pin (or press PROG) to confirm"
+# the computer side: browsers use security keys directly (Tiffin docs/app-commands.md)
+adapter = "browser"
