@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-age"
-version = "1.1.0"
+version = "1.1.1"
 description = "Decrypt age files with a key that never leaves the device"
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,5 @@ id = "io.github.0xakuti.tiffin.age"
 permissions = ["keys", "usb-frames"]
 ram = "232K"
 
-[package.metadata.tiffin.host-tool]
-name = "age-plugin-tiffin"
-install = "comes with the tiffin CLI; use it with age -d -i (see age-plugin-tiffin --help)"
+# the computer side: age's plugin protocol, through age-plugin-tiffin (Tiffin docs/app-commands.md)
+adapter = "age-plugin"
