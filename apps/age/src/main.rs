@@ -5,10 +5,18 @@
 //! the shared secret, derives age's wrap key and opens the stanza here, so the host only ever
 //! gets the 16-byte file key.
 //!
+//! It also holds an age post-quantum identity (`mlkem768x25519`, age v1.3; `tiffin-age-pq`).
+//! Its 32-byte seed is derived from the key service's X25519 key for purpose `age-pq` (an
+//! agreement with a fixed point, then HKDF), so it is this app's on this device only, and the
+//! device's recovery words bring it back. The seed and the keys made from it stay in this
+//! process; the host gets the recipient and, per stanza, the 16-byte file key.
+//!
 //! The app is not a Xous server: its only input is frames from the host through the USB
 //! router (`usb-frames`), so no other app can use it as a decryption oracle.
 
-use tiffin_age_api::{PURPOSE, Request, Status};
+use std::sync::OnceLock;
+
+use tiffin_age_api::{PQ_PURPOSE, PURPOSE, Request, Status};
 use tiffin_app::{App, KeyError};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
@@ -50,6 +58,33 @@ fn unwrap(app: &App, recipient: &[u8; 32], share: &[u8; 32], body: &[u8; 32]) ->
     }
 }
 
+/// The point the post-quantum seed's agreement is made with: SHA-256 of
+/// "tiffin.age.pq.seed-point.v1", top bit cleared. Any point works whose multiple only the key's
+/// holder can compute; this one is fixed so the seed is always the same.
+const PQ_SEED_POINT: [u8; 32] = [
+    0x55, 0x48, 0xd4, 0x86, 0xdc, 0x2d, 0x0d, 0xbb, 0x92, 0x38, 0x45, 0x00, 0x9d, 0x3f, 0x8b, 0xa3, 0xc2, 0x24,
+    0x53, 0xf5, 0xc5, 0xa9, 0x7f, 0xf5, 0xb1, 0xdf, 0x5f, 0xb3, 0x84, 0x0d, 0x84, 0x27,
+];
+const PQ_SEED_INFO: &[u8] = b"tiffin.age.pq.seed.v1";
+
+/// The post-quantum identity, made once from the key service.
+fn pq_identity(app: &App) -> Result<&'static tiffin_age_pq::Identity, Status> {
+    static ID: OnceLock<tiffin_age_pq::Identity> = OnceLock::new();
+    if let Some(id) = ID.get() {
+        return Ok(id);
+    }
+    let shared = app.x25519_agree(PQ_PURPOSE, &PQ_SEED_POINT).map_err(|e| {
+        log::warn!("no post-quantum seed from the key service: {:?}", e);
+        Status::NoKey
+    })?;
+    let mut seed = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, &shared[..]).expand(PQ_SEED_INFO, &mut seed).expect("32 bytes");
+    drop(shared);
+    let id = tiffin_age_pq::Identity::from_seed(&seed);
+    seed.zeroize();
+    Ok(ID.get_or_init(|| id))
+}
+
 /// Answers one request: status byte, then the data.
 fn handle(app: &App, payload: &[u8]) -> Vec<u8> {
     let recipient = match app.x25519_public(PURPOSE) {
@@ -71,6 +106,22 @@ fn handle(app: &App, payload: &[u8]) -> Vec<u8> {
                 k.zeroize();
                 out
             }
+            Err(s) => vec![s as u8],
+        },
+        Some(Request::PqRecipient) => match (pq_identity(app), app.identity()) {
+            (Ok(pq), Ok(id)) if id.verified() => [&[Status::Ok as u8][..], &pq.public_key()[..], &id.identity].concat(),
+            (Err(s), _) => vec![s as u8],
+            _ => vec![Status::NoKey as u8],
+        },
+        Some(Request::PqUnwrap { enc, body }) => match pq_identity(app) {
+            Ok(pq) => match pq.unwrap(enc, body) {
+                Some(mut k) => {
+                    let out = [&[Status::Ok as u8][..], &k].concat();
+                    k.zeroize();
+                    out
+                }
+                None => vec![Status::NotMine as u8],
+            },
             Err(s) => vec![s as u8],
         },
         None => vec![Status::BadInput as u8],

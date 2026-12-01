@@ -16,6 +16,15 @@ pub const PURPOSE: &str = "age";
 pub const OP_RECIPIENT: u8 = 1;
 /// Followed by the stanza's ephemeral share (32) and body (32).
 pub const OP_UNWRAP: u8 = 2;
+/// The post-quantum recipient (`mlkem768x25519`, age v1.3): reply `Ok`, the public key
+/// ([`PQ_PK_LEN`]) and this app's identity (32).
+pub const OP_PQ_RECIPIENT: u8 = 3;
+/// Followed by an `mlkem768x25519` stanza's encapsulated key ([`PQ_ENC_LEN`]) and body (32).
+pub const OP_PQ_UNWRAP: u8 = 4;
+/// Key service purpose of the X25519 key the post-quantum identity's seed is derived from.
+pub const PQ_PURPOSE: &str = "age-pq";
+pub const PQ_PK_LEN: usize = 1216;
+pub const PQ_ENC_LEN: usize = 1120;
 
 /// Result codes (first reply byte). `Ok` is followed by, for recipient: the X25519 public
 /// key (32) and this app's identity (32), which the host pins as `io.github.0xakuti.tiffin.age@<hex>` so
@@ -32,18 +41,25 @@ pub enum Status {
 }
 
 /// A parsed request.
-pub enum Request {
+pub enum Request<'a> {
     Recipient,
     Unwrap { share: [u8; 32], body: [u8; 32] },
+    PqRecipient,
+    PqUnwrap { enc: &'a [u8; PQ_ENC_LEN], body: &'a [u8; 32] },
 }
 
-impl Request {
-    pub fn parse(p: &[u8]) -> Option<Request> {
+impl<'a> Request<'a> {
+    pub fn parse(p: &'a [u8]) -> Option<Request<'a>> {
         match (p.first()?, p.len()) {
             (&OP_RECIPIENT, 1) => Some(Request::Recipient),
             (&OP_UNWRAP, 65) => Some(Request::Unwrap {
                 share: p[1..33].try_into().unwrap(),
                 body: p[33..65].try_into().unwrap(),
+            }),
+            (&OP_PQ_RECIPIENT, 1) => Some(Request::PqRecipient),
+            (&OP_PQ_UNWRAP, n) if n == 1 + PQ_ENC_LEN + 32 => Some(Request::PqUnwrap {
+                enc: p[1..1 + PQ_ENC_LEN].try_into().unwrap(),
+                body: p[1 + PQ_ENC_LEN..].try_into().unwrap(),
             }),
             _ => None,
         }
