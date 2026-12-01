@@ -41,6 +41,9 @@ impl ctap2::Keys for Keys {
         let s: Signature = self.key(input).sign_prehash(digest).ok()?;
         Some(s.to_bytes().into())
     }
+    fn hmac_seed(&mut self) -> Option<zeroize::Zeroizing<[u8; 32]>> {
+        Some(zeroize::Zeroizing::new(Sha256::new().chain_update(b"hmac").chain_update(self.0).finalize().into()))
+    }
 }
 
 struct User {

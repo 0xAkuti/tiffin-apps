@@ -35,6 +35,7 @@ impl Keys for SoftKeys {
         let s: Signature = self.key(input).sign_prehash(digest).ok()?;
         Some(s.to_bytes().into())
     }
+    fn hmac_seed(&mut self) -> Option<Zeroizing<[u8; 32]>> { Some(Zeroizing::new(sha256(&[b"hmac", &self.secret]))) }
 }
 
 /// Answers presence from a script (then times out); `now` is the clock.
@@ -125,7 +126,15 @@ fn registered(resp: &[u8], rp: &str) -> (Vec<u8>, VerifyingKey, u8) {
     let n = u16::from_be_bytes([auth[53], auth[54]]) as usize;
     assert_eq!(n, ID_LEN);
     let id = auth[55..55 + n].to_vec();
-    let cose = cbor::decode(&auth[55 + n..]).unwrap();
+    // with the hmac-secret extension, its output follows the key
+    let ext = cbor::to_vec(&Value::Map(vec![(text("hmac-secret"), Value::Bool(true))]));
+    let end = if auth[32] & FLAG_ED != 0 {
+        assert!(auth.ends_with(&ext));
+        auth.len() - ext.len()
+    } else {
+        auth.len()
+    };
+    let cose = cbor::decode(&auth[55 + n..end]).unwrap();
     assert_eq!(cose.get_int(3).unwrap().as_int(), Some(-7));
     let x = cose.get_int(-2).unwrap().as_bytes().unwrap();
     let y = cose.get_int(-3).unwrap().as_bytes().unwrap();
@@ -658,4 +667,141 @@ fn der() {
     assert_eq!(&d[..5], &[0x30, 2 + 33 + 3, 0x02, 33, 0x00]);
     assert_eq!(&d[d.len() - 3..], &[0x02, 1, 1]);
     Signature::from_der(&der_signature(&[0x42; 64])).unwrap();
+}
+
+
+// --- hmac-secret (CTAP 2.1 section 12.5) ---
+
+/// The hmac-secret extension input for `salts` (32 or 64 bytes), and the shared keys to read
+/// the output with.
+fn hmac_ext(pf: &Platform, d: &mut Dev, salts: &[u8], bad_auth: bool) -> ((Value, Value), pin::Shared) {
+    let (cose, s) = pf.shared(d);
+    let enc = pf.p.encrypt(&s, salts, &[6; 16]);
+    let mut auth = pf.p.authenticate(s.hmac_key(), &enc);
+    if bad_auth {
+        auth[0] ^= 1;
+    }
+    let h = Value::Map(vec![(int(1), cose), (int(2), bytes(&enc)), (int(3), bytes(&auth)), (int(4), pf.proto())]);
+    ((int(4), Value::Map(vec![(text("hmac-secret"), h)])), s)
+}
+
+/// The decrypted hmac-secret output of a getAssertion reply (None: no extension), checking the
+/// signature over the whole authenticator data.
+fn hmac_out(resp: &[u8], vk: &VerifyingKey, pf: &Platform, s: &pin::Shared) -> (u8, Option<Vec<u8>>) {
+    assert_eq!(resp[0], OK, "status {:02x}", resp[0]);
+    let v = cbor::decode(&resp[1..]).unwrap();
+    let auth = v.get_int(2).unwrap().as_bytes().unwrap();
+    let sig = Signature::from_der(v.get_int(3).unwrap().as_bytes().unwrap()).unwrap();
+    vk.verify(&[auth, &[0x22; 32][..]].concat(), &sig).unwrap();
+    if auth[32] & FLAG_ED == 0 {
+        assert_eq!(auth.len(), 37);
+        return (auth[32], None);
+    }
+    let ext = cbor::decode(&auth[37..]).unwrap();
+    let enc = ext.get_text("hmac-secret").unwrap().as_bytes().unwrap();
+    (auth[32], Some(pf.p.decrypt(s, enc).unwrap().to_vec()))
+}
+
+#[test]
+fn get_info_lists_hmac_secret() {
+    let mut d = Dev::new();
+    let info = d.ok(&[CMD_GET_INFO]);
+    assert_eq!(info.get_int(2).unwrap().as_array().unwrap(), &[text("hmac-secret")]);
+}
+
+#[test]
+fn hmac_secret_outputs() {
+    for p in [Protocol::One, Protocol::Two] {
+        let mut d = Dev::new();
+        let pf = Platform::new(p);
+        let ext = (int(6), Value::Map(vec![(text("hmac-secret"), Value::Bool(true))]));
+        let (id, vk, flags) = registered(&d.call(&make_req("a.example", b"u1", &[], vec![ext]), &mut yes()), "a.example");
+        assert_ne!(flags & FLAG_ED, 0, "makeCredential says hmac-secret: true");
+        let (s1, s2) = ([1u8; 32], [2u8; 32]);
+
+        let (e, s) = hmac_ext(&pf, &mut d, &s1, false);
+        let (flags, one) = hmac_out(&d.call(&get_req("a.example", &[&id], vec![e]), &mut yes()), &vk, &pf, &s);
+        assert_eq!(flags & (FLAG_UP | FLAG_ED), FLAG_UP | FLAG_ED);
+        let one = one.unwrap();
+        assert_eq!(one.len(), 32);
+        // the same salt: the same output, also in a later run of the app
+        d.restart();
+        let (e, s) = hmac_ext(&pf, &mut d, &s1, false);
+        assert_eq!(hmac_out(&d.call(&get_req("a.example", &[&id], vec![e]), &mut yes()), &vk, &pf, &s).1.unwrap(), one);
+        // two salts: the first output again, and another
+        let (e, s) = hmac_ext(&pf, &mut d, &[s1, s2].concat(), false);
+        let two = hmac_out(&d.call(&get_req("a.example", &[&id], vec![e]), &mut yes()), &vk, &pf, &s).1.unwrap();
+        assert_eq!((two.len(), &two[..32]), (64, &one[..]));
+        assert_ne!(&two[32..], &one[..]);
+
+        // with the PIN: another CredRandom (CTAP: CredRandomWithUV)
+        assert_eq!(pf.set_pin(&mut d, "1234")[0], OK);
+        let t = pf.token(&mut d, "1234", Some(PERM_GA), Some("a.example")).unwrap();
+        let (e, s) = hmac_ext(&pf, &mut d, &s1, false);
+        let mut m = pf.ga_param(&t);
+        m.push(e);
+        let (flags, uv) = hmac_out(&d.call(&get_req("a.example", &[&id], m), &mut yes()), &vk, &pf, &s);
+        assert_ne!(flags & FLAG_UV, 0);
+        assert_ne!(uv.unwrap(), one);
+
+        // another credential: another output
+        let (id2, vk2, _) = registered(&d.call(&make_req("b.example", b"u1", &[], vec![]), &mut yes()), "b.example");
+        let (e, s) = hmac_ext(&pf, &mut d, &s1, false);
+        assert_ne!(hmac_out(&d.call(&get_req("b.example", &[&id2], vec![e]), &mut yes()), &vk2, &pf, &s).1.unwrap(), one);
+    }
+}
+
+#[test]
+fn hmac_secret_refusals() {
+    let mut d = Dev::new();
+    let pf = Platform::new(Protocol::Two);
+    let (id, vk, _) = registered(&d.call(&make_req("a.example", b"u1", &[], vec![]), &mut yes()), "a.example");
+    // a wrong saltAuth is refused before the touch
+    let (e, _) = hmac_ext(&pf, &mut d, &[1; 32], true);
+    let mut user = yes();
+    assert_eq!(d.call(&get_req("a.example", &[&id], vec![e]), &mut user), vec![ERR_PIN_AUTH_INVALID]);
+    assert_eq!(user.1, 0, "no touch asked for");
+    // salts of the wrong length
+    let (e, _) = hmac_ext(&pf, &mut d, &[1; 48], false);
+    assert_eq!(d.call(&get_req("a.example", &[&id], vec![e]), &mut yes()), vec![ERR_INVALID_LENGTH]);
+    // the app restarted since the platform got its key agreement: no key to match
+    let (e, _) = hmac_ext(&pf, &mut d, &[1; 32], false);
+    d.restart();
+    assert_eq!(d.call(&get_req("a.example", &[&id], vec![e]), &mut yes()), vec![ERR_PIN_AUTH_INVALID]);
+    // no touch (up: false): no secret
+    let (e, s) = hmac_ext(&pf, &mut d, &[1; 32], false);
+    let up_false = (int(5), Value::Map(vec![(text("up"), Value::Bool(false))]));
+    let (flags, out) = hmac_out(&d.call(&get_req("a.example", &[&id], vec![e, up_false]), &mut yes()), &vk, &pf, &s);
+    assert_eq!((flags & FLAG_UP, out), (0, None));
+    // nobody touched: an error, no secret
+    let (e, _) = hmac_ext(&pf, &mut d, &[1; 32], false);
+    assert_eq!(d.call(&get_req("a.example", &[&id], vec![e]), &mut Fixed(vec![], 0, 1000)), vec![ERR_USER_ACTION_TIMEOUT]);
+    // extensions that aren't a map
+    assert_eq!(d.call(&get_req("a.example", &[&id], vec![(int(4), int(1))]), &mut yes()), vec![ERR_INVALID_CBOR]);
+}
+
+#[test]
+fn hmac_secret_for_every_passkey_of_a_site() {
+    // getNextAssertion answers hmac-secret too, for each credential
+    let mut d = Dev::new();
+    let pf = Platform::new(Protocol::Two);
+    assert_eq!(pf.set_pin(&mut d, "1234")[0], OK);
+    let mut vks = vec![];
+    for u in [b"u1", b"u2"] {
+        let t = pf.token(&mut d, "1234", Some(PERM_MC), Some("a.example")).unwrap();
+        let mut m = pf.param(&t, &[0x11; 32]);
+        m.push(rk());
+        vks.push(registered(&d.call(&make_req("a.example", u, &[], m), &mut yes()), "a.example"));
+    }
+    let t = pf.token(&mut d, "1234", Some(PERM_GA), Some("a.example")).unwrap();
+    let (e, s) = hmac_ext(&pf, &mut d, &[1; 32], false);
+    let mut m = pf.ga_param(&t);
+    m.push(e);
+    let first = d.call(&get_req("a.example", &[], m), &mut yes());
+    let id_of = |r: &[u8]| cbor::decode(&r[1..]).unwrap().get_int(1).unwrap().get_text("id").unwrap().as_bytes().unwrap().to_vec();
+    let vk_of = |id: &[u8]| vks.iter().find(|(i, _, _)| i == id).map(|(_, vk, _)| vk.clone()).unwrap();
+    let a = hmac_out(&first, &vk_of(&id_of(&first)), &pf, &s).1.unwrap();
+    let next = d.call(&[CMD_GET_NEXT_ASSERTION], &mut yes());
+    let b = hmac_out(&next, &vk_of(&id_of(&next)), &pf, &s).1.unwrap();
+    assert_ne!(a, b);
 }

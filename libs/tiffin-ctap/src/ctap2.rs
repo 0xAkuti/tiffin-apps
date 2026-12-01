@@ -16,12 +16,21 @@
 //!
 //! Attestation: `packed` self attestation (signed with the credential key), so no device-wide
 //! key links a user's accounts. The signature counter is always 0 (WebAuthn: "no counter").
+//!
+//! The `hmac-secret` extension (CTAP 2.1 section 12.5; WebAuthn's `prf` is built on it) gives a
+//! platform HMAC-SHA256(CredRandom, salt) for each credential: disk unlock
+//! (`systemd-cryptenroll`), password databases, sites that encrypt with a passkey. CredRandom
+//! is never stored: it is HMAC-SHA256 of the app's hmac seed (`Keys::hmac_seed`, from the key
+//! service) over a tag, whether the user was verified, and the credential's key input. So it
+//! is the same for the life of the credential, different with and without the PIN as CTAP
+//! asks, and gone after a reset (the generation is in the key input). The outputs leave the
+//! device only after a touch, encrypted to the platform's key agreement.
 
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::cbor::{self, Value, bytes, int, text};
-use crate::pin::{KeyAgreement, Protocol};
+use crate::pin::{KeyAgreement, Protocol, Shared};
 use crate::store::{self, CONFIG_ID, Config, Credential, MAX_PIN_RETRIES, Store, StoreError};
 
 /// This authenticator model (random, Tiffin FIDO app).
@@ -77,6 +86,10 @@ const FLAG_UV: u8 = 0x04;
 // BE and BS (0x08, 0x10) are never set: credentials are device-bound, even when the device's
 // keys come from recovery words (docs/fido.md, "Device-bound").
 const FLAG_AT: u8 = 0x40;
+/// Extension data follows in the authenticator data.
+const FLAG_ED: u8 = 0x80;
+const HMAC_SECRET: &str = "hmac-secret";
+const HMAC_TAG: &[u8] = b"tiffin.fido.hmac-secret.v1\0";
 
 pub const MIN_PIN_LENGTH: usize = 4;
 /// Wrong PINs in a row before the app must restart (CTAP: power cycle).
@@ -102,6 +115,9 @@ pub trait Keys {
     fn public(&mut self, input: &[u8; 32]) -> Option<[u8; 64]>;
     /// ECDSA signature (r || s) of `digest` with the key for `input`.
     fn sign(&mut self, input: &[u8; 32], digest: &[u8; 32]) -> Option<[u8; 64]>;
+    /// A secret of this app on this device that never changes (until the device's keys do):
+    /// every credential's hmac-secret CredRandom is derived from it.
+    fn hmac_seed(&mut self) -> Option<Zeroizing<[u8; 32]>>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +234,15 @@ struct Next {
     flags: u8,
     rest: Vec<(u16, Credential)>,
     at: u64,
+    hmac: Option<HmacRequest>,
+}
+
+/// A getAssertion's hmac-secret input, checked: the protocol, the keys shared with the platform,
+/// and the one or two 32-byte salts.
+struct HmacRequest {
+    proto: Protocol,
+    shared: Shared,
+    salts: Zeroizing<Vec<u8>>,
 }
 
 enum Enumeration {
@@ -413,6 +438,7 @@ impl Authenticator {
         let room = env.st.room();
         ok(map(vec![
             (int(1), Value::Array(vec![text("FIDO_2_0"), text("FIDO_2_1_PRE"), text("FIDO_2_1")])),
+            (int(2), Value::Array(vec![text(HMAC_SECRET)])),
             (int(3), bytes(&AAGUID)),
             (
                 int(4),
@@ -506,6 +532,7 @@ impl Authenticator {
             es256 |= alg == ES256 && ty == "public-key";
         }
         let exclude = descriptor_ids(p.get_int(5))?;
+        let hmac_secret = extension(p.get_int(6))?.map_or(Ok(false), |v| v.as_bool().ok_or(ERR_INVALID_CBOR))?;
         let (uv_opt, up, rk) = options(p.get_int(7))?;
         let uv = self.uv_for(p.get_int(8), p.get_int(9), &cdh, PERM_MC, rp_id, env)?;
         if !es256 {
@@ -561,14 +588,19 @@ impl Authenticator {
             })?;
         }
 
-        let mut auth = Vec::with_capacity(37 + 16 + 2 + ID_LEN + 77);
+        let mut auth = Vec::with_capacity(37 + 16 + 2 + ID_LEN + 77 + 14);
         auth.extend_from_slice(&rp_hash);
-        auth.push(FLAG_UP | FLAG_AT | if uv { FLAG_UV } else { 0 });
+        auth.push(FLAG_UP | FLAG_AT | if uv { FLAG_UV } else { 0 } | if hmac_secret { FLAG_ED } else { 0 });
         auth.extend_from_slice(&0u32.to_be_bytes());
         auth.extend_from_slice(&AAGUID);
         auth.extend_from_slice(&(ID_LEN as u16).to_be_bytes());
         auth.extend_from_slice(&id);
         auth.extend_from_slice(&cbor::to_vec(&cose_key(&public)));
+        if hmac_secret {
+            // every credential can answer hmac-secret (CredRandom is derived, not stored); say so
+            // to a platform that asks
+            auth.extend_from_slice(&cbor::to_vec(&map(vec![(text(HMAC_SECRET), Value::Bool(true))])));
+        }
 
         let sig = env.keys.sign(&input, &sha256(&[&auth, &cdh])).ok_or(ERR_OTHER)?;
         Ok(ok(Value::Map(vec![
@@ -587,6 +619,11 @@ impl Authenticator {
         if rk || uv_opt {
             return Err(ERR_UNSUPPORTED_OPTION);
         }
+        // checked before the touch, so a bad request doesn't cost one
+        let hmac = match extension(p.get_int(4))? {
+            Some(h) => Some(self.hmac_request(h)?),
+            None => None,
+        };
         let generation = env.config()?.generation;
         let rp_hash = sha256(&[rp_id.as_bytes()]);
         let mut found: Vec<Found> = Vec::new();
@@ -616,10 +653,13 @@ impl Authenticator {
         if up {
             presence(env.user)?;
         }
+        // the secret only after a touch: without one, a program on the computer could unlock
+        // whatever it protects quietly
+        let hmac = if up { hmac } else { None };
         let flags = if up { FLAG_UP } else { 0 } | if uv { FLAG_UV } else { 0 };
         let total = found.len();
         let first = found.remove(0);
-        let resp = assertion(env.keys, &rp_hash, &cdh, flags, &first, uv, (total > 1).then_some(total))?;
+        let resp = assertion(env.keys, &rp_hash, &cdh, flags, &first, uv, (total > 1).then_some(total), hmac.as_ref())?;
         if total > 1 {
             self.next = Some(Next {
                 rp_hash,
@@ -627,9 +667,36 @@ impl Authenticator {
                 flags,
                 rest: found.into_iter().filter_map(|f| f.record).collect(),
                 at: env.user.now_ms(),
+                hmac,
             });
         }
         Ok(resp)
+    }
+
+    /// The hmac-secret input of a getAssertion: keyAgreement (1), saltEnc (2), saltAuth (3),
+    /// pinUvAuthProtocol (4, default 1), against this run's key agreement.
+    fn hmac_request(&mut self, h: &Value) -> Result<HmacRequest, u8> {
+        if h.as_map().is_none() {
+            return Err(ERR_INVALID_CBOR);
+        }
+        let peer = h.get_int(1).ok_or(ERR_MISSING_PARAMETER)?;
+        let salt_enc = h.get_int(2).ok_or(ERR_MISSING_PARAMETER)?.as_bytes().ok_or(ERR_INVALID_CBOR)?;
+        let salt_auth = h.get_int(3).ok_or(ERR_MISSING_PARAMETER)?.as_bytes().ok_or(ERR_INVALID_CBOR)?;
+        let proto = match h.get_int(4) {
+            Some(v) => Protocol::from_value(Some(v))?,
+            None => Protocol::One,
+        };
+        // the platform got our key with getKeyAgreement; none this run: its key can't match
+        let ka = self.key_agreement.as_ref().ok_or(ERR_PIN_AUTH_INVALID)?;
+        let shared = proto.shared(ka, peer)?;
+        if !proto.verify_shared(&shared, salt_enc, salt_auth) {
+            return Err(ERR_PIN_AUTH_INVALID);
+        }
+        let salts = proto.decrypt(&shared, salt_enc)?;
+        if salts.len() != 32 && salts.len() != 64 {
+            return Err(ERR_INVALID_LENGTH);
+        }
+        Ok(HmacRequest { proto, shared, salts })
     }
 
     fn get_next_assertion(&mut self, env: &mut Env<impl Keys, impl User, impl Store>) -> Result<Vec<u8>, u8> {
@@ -641,10 +708,15 @@ impl Authenticator {
         let (rid, c) = n.rest.remove(0);
         n.at = now;
         let (rp_hash, cdh, flags) = (n.rp_hash, n.cdh, n.flags);
+        let hmac = n.hmac.take();
         let generation = env.config()?.generation;
         let (input, id) = env.credential_id(&rp_hash, &c.nonce, generation).ok_or(ERR_OTHER)?;
         let f = Found { input, id, record: Some((rid, c)) };
-        assertion(env.keys, &rp_hash, &cdh, flags, &f, flags & FLAG_UV != 0, None)
+        let resp = assertion(env.keys, &rp_hash, &cdh, flags, &f, flags & FLAG_UV != 0, None, hmac.as_ref());
+        if let Some(n) = self.next.as_mut() {
+            n.hmac = hmac;
+        }
+        resp
     }
 
     fn client_pin(&mut self, p: &Value, env: &mut Env<impl Keys, impl User, impl Store>) -> Result<Vec<u8>, u8> {
@@ -933,11 +1005,16 @@ fn assertion(
     f: &Found,
     uv: bool,
     total: Option<usize>,
+    hmac: Option<&HmacRequest>,
 ) -> Result<Vec<u8>, u8> {
-    let mut auth = Vec::with_capacity(37);
+    let mut auth = Vec::with_capacity(37 + 100);
     auth.extend_from_slice(rp_hash);
-    auth.push(flags);
+    auth.push(flags | if hmac.is_some() { FLAG_ED } else { 0 });
     auth.extend_from_slice(&0u32.to_be_bytes());
+    if let Some(h) = hmac {
+        let out = hmac_secret_output(keys, h, &f.input, uv)?;
+        auth.extend_from_slice(&cbor::to_vec(&map(vec![(text(HMAC_SECRET), Value::Bytes(out))])));
+    }
     let sig = keys.sign(&f.input, &sha256(&[&auth, cdh])).ok_or(ERR_OTHER)?;
     let mut m = vec![
         (int(1), descriptor(&f.id)),
@@ -952,6 +1029,36 @@ fn assertion(
         m.push((int(5), int(n as i128)));
     }
     Ok(ok(Value::Map(m)))
+}
+
+/// HMAC-SHA256(CredRandom, salt) for each salt, encrypted to the platform. CredRandom: from the
+/// app's seed, the credential's key input and whether the user was verified (CTAP keeps the two
+/// apart, so an output got without the PIN says nothing about one with it).
+fn hmac_secret_output(keys: &mut impl Keys, h: &HmacRequest, input: &[u8; 32], uv: bool) -> Result<Vec<u8>, u8> {
+    use hmac::{Hmac, Mac};
+    let seed = keys.hmac_seed().ok_or(ERR_OTHER)?;
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&seed[..]).unwrap();
+    m.update(HMAC_TAG);
+    m.update(&[uv as u8]);
+    m.update(input);
+    let cred_random = Zeroizing::new(<[u8; 32]>::from(m.finalize().into_bytes()));
+    let mut out = Zeroizing::new(Vec::with_capacity(64));
+    for salt in h.salts.chunks(32) {
+        let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&cred_random[..]).unwrap();
+        m.update(salt);
+        out.extend_from_slice(&m.finalize().into_bytes());
+    }
+    let iv: [u8; 16] = keys.random().ok_or(ERR_OTHER)?[..16].try_into().unwrap();
+    Ok(h.proto.encrypt(&h.shared, &out, &iv))
+}
+
+/// An extension's input from a request's extensions map (`None`: not asked for).
+fn extension<'a>(v: Option<&'a Value>) -> Result<Option<&'a Value>, u8> {
+    match v {
+        None => Ok(None),
+        Some(m) if m.as_map().is_some() => Ok(m.get_text(HMAC_SECRET)),
+        Some(_) => Err(ERR_INVALID_CBOR),
+    }
 }
 
 fn rp_entry(rp_id: &str, hash: &[u8; 32], total: Option<usize>) -> Value {
