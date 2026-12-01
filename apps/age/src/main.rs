@@ -11,13 +11,17 @@
 //! device's recovery words bring it back. The seed and the keys made from it stay in this
 //! process; the host gets the recipient and, per stanza, the 16-byte file key.
 //!
+//! Every file key is handed out only after a touch of the device (`user-presence`): a program
+//! on the computer can't decrypt behind the owner's back, and a double tap refuses. The stanza
+//! is opened first, so a touch is asked for only when the file really is for this device.
+//!
 //! The app is not a Xous server: its only input is frames from the host through the USB
 //! router (`usb-frames`), so no other app can use it as a decryption oracle.
 
 use std::sync::OnceLock;
 
 use tiffin_age_api::{PQ_PURPOSE, PURPOSE, Request, Status};
-use tiffin_app::{App, KeyError};
+use tiffin_app::{App, HidError, KeyError};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use zeroize::Zeroize;
@@ -85,6 +89,25 @@ fn pq_identity(app: &App) -> Result<&'static tiffin_age_pq::Identity, Status> {
     Ok(ID.get_or_init(|| id))
 }
 
+/// How long a decryption waits for a touch.
+const TOUCH_MS: u32 = 30_000;
+
+/// The reply for an opened stanza: the file key, after a touch.
+fn after_touch(app: &App, mut key: [u8; 16]) -> Vec<u8> {
+    log::info!("touch the Dabao to decrypt (double tap to refuse)");
+    let status = match app.wait_for_press(TOUCH_MS) {
+        Ok(()) => Status::Ok,
+        Err(HidError::Refused) => Status::Refused,
+        Err(e) => {
+            log::info!("no touch for a decryption: {:?}", e);
+            Status::NoTouch
+        }
+    };
+    let out = if status == Status::Ok { [&[Status::Ok as u8][..], &key].concat() } else { vec![status as u8] };
+    key.zeroize();
+    out
+}
+
 /// Answers one request: status byte, then the data.
 fn handle(app: &App, payload: &[u8]) -> Vec<u8> {
     let recipient = match app.x25519_public(PURPOSE) {
@@ -101,11 +124,7 @@ fn handle(app: &App, payload: &[u8]) -> Vec<u8> {
             _ => vec![Status::NoKey as u8],
         },
         Some(Request::Unwrap { share, body }) => match unwrap(app, &recipient, &share, &body) {
-            Ok(mut k) => {
-                let out = [&[Status::Ok as u8][..], &k].concat();
-                k.zeroize();
-                out
-            }
+            Ok(k) => after_touch(app, k),
             Err(s) => vec![s as u8],
         },
         Some(Request::PqRecipient) => match (pq_identity(app), app.identity()) {
@@ -115,11 +134,7 @@ fn handle(app: &App, payload: &[u8]) -> Vec<u8> {
         },
         Some(Request::PqUnwrap { enc, body }) => match pq_identity(app) {
             Ok(pq) => match pq.unwrap(enc, body) {
-                Some(mut k) => {
-                    let out = [&[Status::Ok as u8][..], &k].concat();
-                    k.zeroize();
-                    out
-                }
+                Some(k) => after_touch(app, k),
                 None => vec![Status::NotMine as u8],
             },
             Err(s) => vec![s as u8],

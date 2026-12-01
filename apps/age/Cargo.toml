@@ -21,7 +21,7 @@ chacha20poly1305 = { version = "0.10.1", default-features = false }
 id = "io.github.0xakuti.tiffin.age"
 title = "age keys"
 about = "Decrypt age files, also post-quantum ones, with a key that never leaves the Dabao."
-permissions = ["keys", "usb-frames"]
+permissions = ["keys", "usb-frames", "user-presence"]
 ram = "320K"
 
 # the computer side: age's plugin protocol, through age-plugin-tiffin (Tiffin docs/app-commands.md)

@@ -28,7 +28,8 @@ pub const PQ_ENC_LEN: usize = 1120;
 
 /// Result codes (first reply byte). `Ok` is followed by, for recipient: the X25519 public
 /// key (32) and this app's identity (32), which the host pins as `io.github.0xakuti.tiffin.age@<hex>` so
-/// frames never reach another app claiming the same id; for unwrap: the 16-byte file key.
+/// frames never reach another app claiming the same id; for unwrap: the 16-byte file key, given
+/// only after a touch of the device (app 2.3 and later).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Status {
@@ -38,6 +39,10 @@ pub enum Status {
     /// The key service refused or failed (no identity, no master secret).
     NoKey = 3,
     BadInput = 4,
+    /// The stanza is this device's, but nobody touched the device within 30 s.
+    NoTouch = 5,
+    /// The stanza is this device's, and the owner refused on the device (a double tap).
+    Refused = 6,
 }
 
 /// A parsed request.
