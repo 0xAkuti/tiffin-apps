@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-fido"
-version = "2.3.0"
+version = "2.4.0"
 description = "A FIDO2 security key with passkeys: sign in to websites with keys that never leave the device"
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,9 @@ homepage.workspace = true
 tiffin-app.workspace = true
 tiffin-ctap = { path = "../../libs/tiffin-ctap" }
 log.workspace = true
+zeroize.workspace = true
+sha2 = "0.10.8"
+hkdf = "0.12.4"
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.fido"

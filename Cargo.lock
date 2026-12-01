@@ -833,11 +833,14 @@ source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60
 
 [[package]]
 name = "tiffin-fido"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
+ "hkdf",
  "log",
+ "sha2",
  "tiffin-app",
  "tiffin-ctap",
+ "zeroize",
 ]
 
 [[package]]
