@@ -1,0 +1,18 @@
+[package]
+name = "tiffin-age-pq"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "age's post-quantum recipient (ML-KEM-768 + X25519, HPKE) for the Tiffin age app"
+
+[dependencies]
+ml-kem = { version = "0.2.3", default-features = false, features = ["deterministic"] }
+x25519-dalek = { version = "2.0.1", default-features = false, features = ["static_secrets", "zeroize"] }
+sha3 = { version = "0.10.8", default-features = false }
+sha2 = { version = "0.10.8", default-features = false }
+hkdf = "0.12.4"
+chacha20poly1305 = { version = "0.10.1", default-features = false }
+zeroize.workspace = true
+
+[dev-dependencies]
+hmac = "0.12.1"
