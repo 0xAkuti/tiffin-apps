@@ -33,6 +33,7 @@ about = "one-time login codes; the accounts stay on the Dabao, each code needs a
 5 = "nobody touched the device"
 6 = "this computer's clock is more than a minute away from the time the device was given first since it started: fix the clock, or replug the Dabao if that earlier time was wrong"
 7 = "the device's storage failed (is it set up? tiffin setup)"
+8 = "refused on the Dabao"
 
 [[package.metadata.tiffin.cli.commands]]
 name = "add"

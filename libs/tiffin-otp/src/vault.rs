@@ -35,6 +35,8 @@ pub const ST_NO_TOUCH: u8 = 5;
 pub const ST_TIME: u8 = 6;
 /// The device's storage failed (or the device has no keys yet).
 pub const ST_STORAGE: u8 = 7;
+/// The owner refused on the device (a double tap).
+pub const ST_REFUSED: u8 = 8;
 
 pub const MAX_NAME: usize = 32;
 /// Accounts per device: replies stay under the router's 2048 bytes, and passkeys keep room.
@@ -55,8 +57,8 @@ pub trait Device {
     fn delete(&mut self, id: u16) -> Result<(), StoreError>;
     /// Record ids, ascending.
     fn list(&mut self) -> Result<Vec<u16>, StoreError>;
-    /// Waits for a touch; true if there was one.
-    fn presence(&mut self) -> bool;
+    /// Waits for a touch: `Ok` after one, else `Err(ST_NO_TOUCH)` or `Err(ST_REFUSED)`.
+    fn presence(&mut self) -> Result<(), u8>;
     /// Milliseconds since some fixed point (the app's start).
     fn now_ms(&self) -> u64;
 }
@@ -166,9 +168,7 @@ impl Vault {
             return Err(ST_BAD_INPUT);
         }
         let entry = Self::entries(dev)?.into_iter().find(|e| e.name == name).ok_or(ST_NOT_FOUND)?;
-        if !dev.presence() {
-            return Err(ST_NO_TOUCH);
-        }
+        dev.presence()?;
         dev.delete(entry.id).map_err(store_status)?;
         Ok(alloc::vec![ST_OK])
     }
@@ -184,9 +184,7 @@ impl Vault {
         if entries.is_empty() {
             return Ok(alloc::vec![ST_OK]);
         }
-        if !dev.presence() {
-            return Err(ST_NO_TOUCH);
-        }
+        dev.presence()?;
         if self.anchor.is_none() {
             self.anchor = Some((t, dev.now_ms()));
         }
@@ -244,9 +242,9 @@ mod tests {
             Ok(())
         }
         fn list(&mut self) -> Result<Vec<u16>, StoreError> { Ok(self.recs.keys().copied().collect()) }
-        fn presence(&mut self) -> bool {
+        fn presence(&mut self) -> Result<(), u8> {
             self.touches += 1;
-            self.touch
+            if self.touch { Ok(()) } else { Err(ST_NO_TOUCH) }
         }
         fn now_ms(&self) -> u64 { self.ms }
     }

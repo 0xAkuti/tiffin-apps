@@ -39,14 +39,15 @@ impl Device for Dabao<'_> {
         }
     }
     fn list(&mut self) -> Result<Vec<u16>, StoreError> { self.app.data_list().map_err(store_error) }
-    fn presence(&mut self) -> bool {
-        log::info!("touch PB1 (or press PROG) for the codes");
+    fn presence(&mut self) -> Result<(), u8> {
+        log::info!("touch PB1 (or press PROG) for the codes; double tap to refuse");
         match self.app.wait_for_press(PRESENCE_TIMEOUT.as_millis() as u32) {
-            Ok(()) => true,
-            Err(HidError::Timeout) => false,
+            Ok(()) => Ok(()),
+            Err(HidError::Timeout) => Err(tiffin_otp::vault::ST_NO_TOUCH),
+            Err(HidError::Refused) => Err(tiffin_otp::vault::ST_REFUSED),
             Err(e) => {
                 log::warn!("can't ask for a touch: {:?}", e);
-                false
+                Err(tiffin_otp::vault::ST_NO_TOUCH)
             }
         }
     }
