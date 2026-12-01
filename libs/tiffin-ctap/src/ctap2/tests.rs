@@ -240,22 +240,22 @@ fn register_then_sign_in() {
 }
 
 #[test]
-fn backed_up_flags_when_the_device_has_recovery_words() {
+fn passkeys_are_device_bound_and_not_found_quietly() {
     let mut d = Dev::new();
-    d.a.set_backup(true);
-    let (id, vk, flags) = registered(&d.call(&make_req("example.com", b"u1", &[], vec![]), &mut yes()), "example.com");
-    assert_eq!(flags, FLAG_UP | FLAG_AT | FLAG_BE | FLAG_BS);
-    let v = d.ok(&get_req("example.com", &[&id], vec![]));
-    assert_eq!(asserted(&v, Some(&vk)).1, FLAG_UP | FLAG_BE | FLAG_BS);
-    // discoverable, through getNextAssertion too
     for user in [&b"u2"[..], b"u3"] {
-        registered(&d.call(&make_req("example.com", user, &[], vec![rk()]), &mut yes()), "example.com");
+        let (_, _, flags) = registered(&d.call(&make_req("example.com", user, &[], vec![rk()]), &mut yes()), "example.com");
+        assert_eq!(flags, FLAG_UP | FLAG_AT, "no BE, no BS");
     }
     let v = d.ok(&get_req("example.com", &[], vec![]));
     let (_, flags, _, n) = asserted(&v, None);
-    assert_eq!((flags, n), (FLAG_UP | FLAG_BE | FLAG_BS, Some(2)));
+    assert_eq!((flags, n), (FLAG_UP, Some(2)));
     let next = d.ok(&[CMD_GET_NEXT_ASSERTION]);
-    assert_eq!(asserted(&next, None).1, FLAG_UP | FLAG_BE | FLAG_BS);
+    assert_eq!(asserted(&next, None).1, FLAG_UP);
+    // no touch, no PIN, no credential list: nothing found, and no touch asked for
+    let mut user = Fixed(vec![], 0, 0);
+    let quiet = vec![(int(5), Value::Map(vec![(text("up"), Value::Bool(false))]))];
+    assert_eq!(d.call(&get_req("example.com", &[], quiet), &mut user), vec![ERR_NO_CREDENTIALS]);
+    assert_eq!(user.1, 0);
 }
 
 #[test]
@@ -414,6 +414,12 @@ fn pin_then_passkeys_need_it() {
         let user = user.unwrap();
         assert_eq!(user.get_text("name").unwrap().as_text(), Some("ada@example.com"));
         assert_eq!(user.get_text("displayName").unwrap().as_text(), Some("Ada"));
+        // with the PIN they are found without a touch too
+        let mut quiet = pf.ga_param(&t);
+        quiet.push((int(5), Value::Map(vec![(text("up"), Value::Bool(false))])));
+        let mut none = Fixed(vec![], 0, 0);
+        let r = d.call(&get_req("a.example", &[], quiet), &mut none);
+        assert_eq!((r[0], none.1), (OK, 0));
         // a token with only mc can't sign in
         let t2 = pf.token(&mut d, "1234", Some(PERM_MC), Some("a.example")).unwrap();
         assert_eq!(d.call(&get_req("a.example", &[], pf.ga_param(&t2)), &mut yes()), vec![ERR_PIN_AUTH_INVALID]);
