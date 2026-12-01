@@ -12,6 +12,12 @@ pub const APP_ID: &str = "io.github.0xakuti.tiffin.age";
 /// Key service purpose of the age identity.
 pub const PURPOSE: &str = "age";
 
+/// How an unwrap was approved (the byte after the file key): a tap, a hold that opened a
+/// touch window, or the window that was already open.
+pub const HOW_TOUCH: u8 = 0;
+pub const HOW_OPENED: u8 = 1;
+pub const HOW_WINDOW: u8 = 2;
+
 /// Request ops (first payload byte).
 pub const OP_RECIPIENT: u8 = 1;
 /// Followed by the stanza's ephemeral share (32) and body (32).
@@ -29,7 +35,10 @@ pub const PQ_ENC_LEN: usize = 1120;
 /// Result codes (first reply byte). `Ok` is followed by, for recipient: the X25519 public
 /// key (32) and this app's identity (32), which the host pins as `io.github.0xakuti.tiffin.age@<hex>` so
 /// frames never reach another app claiming the same id; for unwrap: the 16-byte file key, given
-/// only after a touch of the device (app 2.3 and later).
+/// only after a touch of the device (app 2.3 and later), then (app 2.4 and later) how it was
+/// approved ([`HOW_TOUCH`], [`HOW_OPENED`], [`HOW_WINDOW`]) and the seconds left in the app's
+/// touch window (u16 little-endian; 0: none open). A hold of the touch pad opens a 5-minute
+/// window in which unwraps need no touch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Status {

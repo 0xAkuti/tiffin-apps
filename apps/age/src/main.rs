@@ -13,15 +13,17 @@
 //!
 //! Every file key is handed out only after a touch of the device (`user-presence`): a program
 //! on the computer can't decrypt behind the owner's back, and a double tap refuses. The stanza
-//! is opened first, so a touch is asked for only when the file really is for this device.
+//! is opened first, so a touch is asked for only when the file really is for this device. A
+//! hold of the touch pad instead of a tap opens a 5-minute window in which file keys need no
+//! touch (for a folder of files); `tiffin lock` or a double tap while nothing waits ends it.
 //!
 //! The app is not a Xous server: its only input is frames from the host through the USB
 //! router (`usb-frames`), so no other app can use it as a decryption oracle.
 
 use std::sync::OnceLock;
 
-use tiffin_age_api::{PQ_PURPOSE, PURPOSE, Request, Status};
-use tiffin_app::{App, HidError, KeyError};
+use tiffin_age_api::{HOW_OPENED, HOW_TOUCH, HOW_WINDOW, PQ_PURPOSE, PURPOSE, Request, Status};
+use tiffin_app::{App, Approval, HidError, KeyError};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use zeroize::Zeroize;
@@ -92,18 +94,26 @@ fn pq_identity(app: &App) -> Result<&'static tiffin_age_pq::Identity, Status> {
 /// How long a decryption waits for a touch.
 const TOUCH_MS: u32 = 30_000;
 
-/// The reply for an opened stanza: the file key, after a touch.
+/// The reply for an opened stanza: the file key, after a touch (or in an open touch window),
+/// then how it was approved and the seconds left in the window.
 fn after_touch(app: &App, mut key: [u8; 16]) -> Vec<u8> {
-    log::info!("touch the Dabao to decrypt (double tap to refuse)");
-    let status = match app.wait_for_press(TOUCH_MS) {
-        Ok(()) => Status::Ok,
-        Err(HidError::Refused) => Status::Refused,
+    log::info!("touch the Dabao to decrypt (hold for 5 minutes; double tap to refuse)");
+    let out = match app.wait_for_touch_or_window(TOUCH_MS) {
+        Ok(a) => {
+            let (how, ms) = match a {
+                Approval::Touch => (HOW_TOUCH, 0),
+                Approval::Opened { ms_left } => (HOW_OPENED, ms_left),
+                Approval::Window { ms_left } => (HOW_WINDOW, ms_left),
+            };
+            let secs = (ms / 1000).min(u16::MAX as u32) as u16;
+            [&[Status::Ok as u8][..], &key, &[how], &secs.to_le_bytes()].concat()
+        }
+        Err(HidError::Refused) => vec![Status::Refused as u8],
         Err(e) => {
             log::info!("no touch for a decryption: {:?}", e);
-            Status::NoTouch
+            vec![Status::NoTouch as u8]
         }
     };
-    let out = if status == Status::Ok { [&[Status::Ok as u8][..], &key].concat() } else { vec![status as u8] };
     key.zeroize();
     out
 }
