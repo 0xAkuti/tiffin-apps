@@ -15,8 +15,8 @@
 //! | 1 key | - | Ed25519 public key (32), this app's identity (32) |
 //! | 2 sign | data (1-1900 bytes) | Ed25519 signature (64), after a touch |
 //!
-//! Status: 0 ok, 1 bad request, 2 no touch (timed out or refused), 3 key service refused, 4 busy
-//! (another app is waiting for a touch).
+//! Status: 0 ok, 1 bad request, 2 no touch (timed out), 3 key service refused, 4 busy (another
+//! app is waiting for a touch), 5 refused on the device (a double tap).
 
 use std::sync::OnceLock;
 
@@ -29,6 +29,7 @@ const BAD_REQUEST: u8 = 1;
 const NO_TOUCH: u8 = 2;
 const NO_KEY: u8 = 3;
 const BUSY: u8 = 4;
+const REFUSED: u8 = 5;
 /// Longest data to sign (an SSH login signs ~150 bytes, an SSHSIG ~100).
 const MAX_DATA: usize = 1900;
 /// How long a signature waits for a touch.
@@ -64,6 +65,7 @@ fn handle(app: &App, request: &[u8]) -> Vec<u8> {
         2 if !data.is_empty() && data.len() <= MAX_DATA => match app.wait_for_press(TOUCH_MS) {
             Ok(()) => [&[OK][..], &k.sign(data).to_bytes()[..]].concat(),
             Err(HidError::Busy) => vec![BUSY],
+            Err(HidError::Refused) => vec![REFUSED],
             Err(e) => {
                 log::info!("no touch for a signature: {:?}", e);
                 vec![NO_TOUCH]
