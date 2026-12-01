@@ -1,0 +1,230 @@
+use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
+
+use super::*;
+
+fn hex(s: &str) -> Vec<u8> {
+    let s = s.trim_start_matches("0x");
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+}
+
+/// BIP 39 "abandon abandon ... about", no passphrase: its seed. Its m/44'/60'/0'/0/0 address is
+/// 0x9858EfFD232B4033E47d90003D41EC34EcaEda94 in every wallet.
+const SEED: &str = "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4";
+const ADDRESS: &str = "9858EfFD232B4033E47d90003D41EC34EcaEda94";
+const H: u32 = bip32::HARDENED;
+const PATH: [u32; 5] = [44 | H, 60 | H, H, 0, 0];
+
+struct Dev {
+    answers: Vec<bool>,
+    asked: Vec<Ask>,
+}
+
+impl Device for Dev {
+    fn seed(&mut self) -> Option<Zeroizing<[u8; 64]>> { Some(Zeroizing::new(hex(SEED).try_into().unwrap())) }
+    fn approve(&mut self, ask: Ask) -> bool {
+        self.asked.push(ask);
+        if self.answers.is_empty() { false } else { self.answers.remove(0) }
+    }
+}
+
+fn yes() -> Dev { Dev { answers: vec![true; 8], asked: vec![] } }
+
+fn apdu(cla: u8, ins: u8, p1: u8, p2: u8, data: &[u8]) -> Vec<u8> {
+    [&[cla, ins, p1, p2, data.len() as u8][..], data].concat()
+}
+
+fn path_bytes(p: &[u32]) -> Vec<u8> {
+    let mut out = vec![p.len() as u8];
+    for x in p {
+        out.extend_from_slice(&x.to_be_bytes());
+    }
+    out
+}
+
+fn ok(resp: &[u8]) -> &[u8] {
+    assert_eq!(&resp[resp.len() - 2..], &[0x90, 0x00], "status {:02x?}", &resp[resp.len() - 2..]);
+    &resp[..resp.len() - 2]
+}
+
+/// The address `sig` (v r s, `v` already turned into a parity) recovers to for `hash`.
+fn recover(hash: &[u8; 32], parity: u8, rs: &[u8]) -> String {
+    let sig = Signature::from_slice(rs).unwrap();
+    assert!(sig.normalize_s().is_none(), "low s");
+    let vk = VerifyingKey::recover_from_prehash(hash, &sig, RecoveryId::from_byte(parity).unwrap()).unwrap();
+    let p = vk.to_encoded_point(false);
+    checksummed(&keccak(&[&p.as_bytes()[1..]])[12..].try_into().unwrap())
+}
+
+#[test]
+fn address_matches_other_wallets() {
+    let mut a = EthApp::new();
+    let mut d = yes();
+    let r = a.handle(&apdu(0xE0, 0x02, 0, 0, &path_bytes(&PATH)), &mut d);
+    let r = ok(&r);
+    assert_eq!((r[0], r[1]), (65, 4));
+    assert_eq!(r[66], 40);
+    assert_eq!(&r[67..107], ADDRESS.as_bytes());
+    assert_eq!(r.len(), 107);
+    assert!(d.asked.is_empty(), "no touch without P1 01");
+    // with the chain code and a chain id; P1 01 asks for a touch
+    let r = a.handle(&apdu(0xE0, 0x02, 1, 1, &[path_bytes(&PATH), 1u64.to_be_bytes().to_vec()].concat()), &mut d);
+    assert_eq!(ok(&r).len(), 107 + 32);
+    assert_eq!(d.asked, [Ask::Address]);
+    let mut no = Dev { answers: vec![false], asked: vec![] };
+    assert_eq!(a.handle(&apdu(0xE0, 0x02, 1, 0, &path_bytes(&PATH)), &mut no), [0x69, 0x85]);
+    // bad input
+    assert_eq!(a.handle(&apdu(0xE0, 0x02, 2, 0, &path_bytes(&PATH)), &mut d), [0x6B, 0x00]);
+    assert_eq!(a.handle(&apdu(0xE0, 0x02, 0, 0, &path_bytes(&[1; 11])), &mut d), [0x6A, 0x80]);
+    assert_eq!(a.handle(&apdu(0xE0, 0x02, 0, 0, &[path_bytes(&PATH), vec![1]].concat()), &mut d), [0x6A, 0x80]);
+}
+
+#[test]
+fn eip155_vector() {
+    // EIP-155's example: key 0x4646...46, nonce 9, 20 gwei, 21000, to 0x3535..35, 1 ether, chain 1
+    let key = SigningKey::from_slice(&[0x46; 32]).unwrap();
+    let tx = hex("ec098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080018080");
+    let hash = keccak(&[&tx]);
+    assert_eq!(hash[..], hex("daf5a779ae972f972197303d7b574746c7ef83eadac0f2791ad23db92e4c8e53")[..]);
+    let (sig, rec) = key.sign_prehash_recoverable(&hash).unwrap();
+    // RFC 6979, low s: the same r and s as the EIP, v = 37 = 1 * 2 + 35 + 0
+    assert_eq!(sig.to_bytes()[..32], hex("28ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276")[..]);
+    assert_eq!(sig.to_bytes()[32..], hex("67cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83")[..]);
+    assert_eq!(rec.to_byte() & 1, 0);
+}
+
+fn sign_tx_chunks(a: &mut EthApp, d: &mut Dev, tx: &[u8]) -> Vec<u8> {
+    // as hw-app-eth: path then RLP, 255-byte chunks
+    let payload = [path_bytes(&PATH), tx.to_vec()].concat();
+    let chunks: Vec<&[u8]> = payload.chunks(255).collect();
+    let mut last = vec![];
+    for (i, c) in chunks.iter().enumerate() {
+        last = a.handle(&apdu(0xE0, 0x04, if i == 0 { 0 } else { 0x80 }, 0, c), d);
+        if i + 1 < chunks.len() {
+            assert_eq!(last, [0x90, 0x00], "chunk {i}");
+        }
+    }
+    last
+}
+
+#[test]
+fn legacy_transaction() {
+    let tx = hex("ec098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080018080");
+    let mut a = EthApp::new();
+    let mut d = yes();
+    let r = sign_tx_chunks(&mut a, &mut d, &tx);
+    let r = ok(&r);
+    assert_eq!(r.len(), 65);
+    assert!(r[0] == 37 || r[0] == 38, "chain 1: 37 + parity, got {}", r[0]);
+    assert_eq!(recover(&keccak(&[&tx]), r[0] - 37, &r[1..]), ADDRESS);
+    assert_eq!(d.asked, [Ask::Transaction]);
+    // a large chain id (Sepolia, 11155111): the low byte of chainId * 2 + 35, plus the parity
+    let mut tx = hex("f0098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080");
+    tx.extend(hex("83aa36a78080"));
+    tx[0] = 0xc0 + (tx.len() - 1) as u8;
+    let r = sign_tx_chunks(&mut a, &mut d, &tx);
+    let v = ok(&r)[0];
+    let base = (11155111u64 * 2 + 35) as u8;
+    let parity = v.wrapping_sub(base);
+    assert!(parity <= 1);
+    assert_eq!(recover(&keccak(&[&tx]), parity, &ok(&r)[1..]), ADDRESS);
+    // without a chain id: 27 + parity
+    let mut tx = hex("e9098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080");
+    tx[0] = 0xc0 + (tx.len() - 1) as u8;
+    let r = sign_tx_chunks(&mut a, &mut d, &tx);
+    let v = ok(&r)[0];
+    assert!(v == 27 || v == 28);
+    assert_eq!(recover(&keccak(&[&tx]), v - 27, &ok(&r)[1..]), ADDRESS);
+}
+
+#[test]
+fn typed_transaction_in_chunks() {
+    // EIP-1559 with 600 bytes of calldata: three chunks
+    let mut body = hex("01808502540be4008504a817c800825208943535353535353535353535353535353535353535880de0b6b3a7640000");
+    body.extend([0xb9, 0x02, 0x58]);
+    body.extend((0..600).map(|i| i as u8));
+    body.push(0xc0);
+    let mut tx = vec![0x02, 0xf9];
+    tx.extend((body.len() as u16).to_be_bytes());
+    tx.extend(&body);
+    let mut a = EthApp::new();
+    let mut d = yes();
+    let r = sign_tx_chunks(&mut a, &mut d, &tx);
+    let r = ok(&r);
+    assert!(r[0] <= 1, "typed: the parity");
+    assert_eq!(recover(&keccak(&[&tx]), r[0], &r[1..]), ADDRESS);
+}
+
+#[test]
+fn transaction_refusals_and_bad_input() {
+    let tx = hex("ec098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080018080");
+    let mut a = EthApp::new();
+    let mut no = Dev { answers: vec![false], asked: vec![] };
+    assert_eq!(sign_tx_chunks(&mut a, &mut no, &tx), [0x69, 0x85]);
+    // a following chunk with nothing started
+    assert_eq!(a.handle(&apdu(0xE0, 0x04, 0x80, 0, &tx), &mut yes()), [0x69, 0x85]);
+    // not a transaction; too long for its RLP; the clear-signing P2s
+    assert_eq!(a.handle(&apdu(0xE0, 0x04, 0, 0, &[path_bytes(&PATH), vec![0x80, 1]].concat()), &mut yes()), [0x6A, 0x80]);
+    let mut long = tx.clone();
+    long.push(0);
+    assert_eq!(a.handle(&apdu(0xE0, 0x04, 0, 0, &[path_bytes(&PATH), long].concat()), &mut yes()), [0x6A, 0x80]);
+    assert_eq!(a.handle(&apdu(0xE0, 0x04, 0, 1, &path_bytes(&PATH)), &mut yes()), [0x6B, 0x00]);
+}
+
+#[test]
+fn personal_message() {
+    let msg: Vec<u8> = (0..400).map(|i| (i % 251) as u8).collect();
+    let first = [path_bytes(&PATH), (msg.len() as u32).to_be_bytes().to_vec(), msg[..200].to_vec()].concat();
+    let mut a = EthApp::new();
+    let mut d = yes();
+    assert_eq!(a.handle(&apdu(0xE0, 0x08, 0, 0, &first), &mut d), [0x90, 0x00]);
+    assert!(d.asked.is_empty());
+    let r = a.handle(&apdu(0xE0, 0x08, 0x80, 0, &msg[200..]), &mut d);
+    let r = ok(&r);
+    let hash = keccak(&[b"\x19Ethereum Signed Message:\n400", &msg]);
+    assert_eq!(recover(&hash, r[0] - 27, &r[1..]), ADDRESS);
+    assert_eq!(d.asked, [Ask::Message]);
+    // refused
+    let first = [path_bytes(&PATH), 3u32.to_be_bytes().to_vec(), b"abc".to_vec()].concat();
+    assert_eq!(a.handle(&apdu(0xE0, 0x08, 0, 0, &first), &mut Dev { answers: vec![false], asked: vec![] }), [0x69, 0x85]);
+}
+
+#[test]
+fn eip712_hashed() {
+    let (domain, message) = ([1u8; 32], [2u8; 32]);
+    let mut a = EthApp::new();
+    let mut d = yes();
+    let r = a.handle(&apdu(0xE0, 0x0C, 0, 0, &[path_bytes(&PATH), domain.to_vec(), message.to_vec()].concat()), &mut d);
+    let r = ok(&r);
+    let hash = keccak(&[&[0x19, 0x01], &domain, &message]);
+    assert_eq!(recover(&hash, r[0] - 27, &r[1..]), ADDRESS);
+    // the full implementation isn't supported: wallets fall back or say so
+    assert_eq!(a.handle(&apdu(0xE0, 0x0C, 0, 1, &path_bytes(&PATH)), &mut d), [0x6D, 0x00]);
+    assert_eq!(a.handle(&apdu(0xE0, 0x1A, 0, 0, b"x"), &mut d), [0x6D, 0x00]);
+}
+
+#[test]
+fn configuration_and_other_commands() {
+    let mut a = EthApp::new();
+    let mut d = yes();
+    assert_eq!(a.handle(&apdu(0xE0, 0x06, 0, 0, &[]), &mut d), [1, 1, 9, 18, 0x90, 0x00]);
+    assert_eq!(a.handle(&[0xE0, 0x06, 0, 0], &mut d), [1, 1, 9, 18, 0x90, 0x00]);
+    let r = a.handle(&apdu(0xB0, 0x01, 0, 0, &[]), &mut d);
+    assert_eq!(ok(&r), b"\x01\x08Ethereum\x061.9.18\x01\x00");
+    // clear-signing information is accepted (and ignored)
+    for ins in [0x0A, 0x12, 0x14, 0x16, 0x22, 0x30] {
+        assert_eq!(a.handle(&apdu(0xE0, ins, 0, 0, b"info"), &mut d), [0x90, 0x00]);
+    }
+    assert_eq!(a.handle(&apdu(0xE0, 0x20, 0, 0, &[]), &mut d), [0x6D, 0x00]);
+    assert_eq!(a.handle(&apdu(0xE1, 0x02, 0, 0, &[]), &mut d), [0x6E, 0x00]);
+    assert_eq!(a.handle(&[0xE0, 0x02, 0, 0, 5, 1], &mut d), [0x67, 0x00]);
+    assert!(d.asked.is_empty());
+}
+
+#[test]
+fn checksum_vectors() {
+    // EIP-55's examples
+    for a in ["5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "fB6916095ca1df60bB79Ce92cE3Ea74c37c5d359", "dbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB"] {
+        let raw: [u8; 20] = hex(&a.to_lowercase()).try_into().unwrap();
+        assert_eq!(checksummed(&raw), a);
+    }
+}
