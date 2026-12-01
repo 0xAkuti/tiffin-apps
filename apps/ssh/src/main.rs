@@ -13,15 +13,19 @@
 //! | Op | Request | Reply on ok |
 //! | --- | --- | --- |
 //! | 1 key | - | Ed25519 public key (32), this app's identity (32) |
-//! | 2 sign | data (1-1900 bytes) | Ed25519 signature (64), after a touch |
+//! | 2 sign | data (1-1900 bytes) | Ed25519 signature (64), after a touch; then how it was approved u8 (0 a tap, 1 a hold that opened a touch window, 2 the open window) and the seconds left in the window u16le (1.2 and later) |
 //!
 //! Status: 0 ok, 1 bad request, 2 no touch (timed out), 3 key service refused, 4 busy (another
 //! app is waiting for a touch), 5 refused on the device (a double tap).
+//!
+//! A hold of the touch pad instead of a tap opens a 5-minute window in which signatures need
+//! no touch (a rebase that signs 30 commits); `tiffin lock` or a double tap while nothing waits
+//! ends it.
 
 use std::sync::OnceLock;
 
 use ed25519_dalek::{Signer, SigningKey};
-use tiffin_app::{App, HidError};
+use tiffin_app::{App, Approval, HidError};
 use zeroize::Zeroize;
 
 const OK: u8 = 0;
@@ -62,8 +66,16 @@ fn handle(app: &App, request: &[u8]) -> Vec<u8> {
             Ok(id) if id.verified() => [&[OK][..], k.verifying_key().as_bytes(), &id.identity].concat(),
             _ => vec![NO_KEY],
         },
-        2 if !data.is_empty() && data.len() <= MAX_DATA => match app.wait_for_press(TOUCH_MS) {
-            Ok(()) => [&[OK][..], &k.sign(data).to_bytes()[..]].concat(),
+        2 if !data.is_empty() && data.len() <= MAX_DATA => match app.wait_for_touch_or_window(TOUCH_MS) {
+            Ok(a) => {
+                let (how, ms) = match a {
+                    Approval::Touch => (0u8, 0),
+                    Approval::Opened { ms_left } => (1, ms_left),
+                    Approval::Window { ms_left } => (2, ms_left),
+                };
+                let secs = (ms / 1000).min(u16::MAX as u32) as u16;
+                [&[OK][..], &k.sign(data).to_bytes()[..], &[how], &secs.to_le_bytes()].concat()
+            }
             Err(HidError::Busy) => vec![BUSY],
             Err(HidError::Refused) => vec![REFUSED],
             Err(e) => {
