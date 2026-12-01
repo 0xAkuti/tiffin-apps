@@ -1,0 +1,23 @@
+[package]
+name = "tiffin-eth"
+version = "1.0.0"
+description = "An Ethereum account on the device that wallets use as a Ledger; every signature needs a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-ledger-eth = { path = "../../libs/tiffin-ledger-eth" }
+log.workspace = true
+zeroize.workspace = true
+sha2 = "0.10.8"
+hkdf = "0.12.4"
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.eth"
+title = "Ethereum"
+about = "An Ethereum account on the Dabao: MetaMask, Rabby and Foundry use it as a Ledger; sign with a touch."
+permissions = ["keys", "usb-frames", "user-presence", "ledger-hid"]
+ram = "320K"

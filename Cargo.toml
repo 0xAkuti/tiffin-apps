@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["apps/age", "apps/totp", "apps/hello", "apps/fido", "apps/ramtest", "apps/ssh", "libs/tiffin-age-api", "libs/tiffin-age-pq", "libs/tiffin-otp", "libs/tiffin-ctap"]
+members = ["apps/age", "apps/totp", "apps/hello", "apps/fido", "apps/ramtest", "apps/ssh", "libs/tiffin-age-api", "libs/tiffin-age-pq", "libs/tiffin-otp", "libs/tiffin-ctap", "libs/tiffin-ledger-eth", "apps/eth"]
 
 [workspace.package]
 edition = "2021"

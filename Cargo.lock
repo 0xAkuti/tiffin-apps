@@ -417,6 +417,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "k256"
+version = "0.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6e3919bbaa2945715f0bb6d3934a173d1e9a59ac23767fbaaef277265a7411b"
+dependencies = [
+ "cfg-if",
+ "ecdsa",
+ "elliptic-curve",
+ "sha2",
+]
+
+[[package]]
 name = "keccak"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -802,7 +814,7 @@ dependencies = [
 [[package]]
 name = "tiffin-app"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60620e7b2723ef"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#069eb708a8b03750b0b542d15fc5c1ba755170de"
 dependencies = [
  "log",
  "tiffin-dlmalloc",
@@ -829,7 +841,19 @@ dependencies = [
 [[package]]
 name = "tiffin-dlmalloc"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60620e7b2723ef"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#069eb708a8b03750b0b542d15fc5c1ba755170de"
+
+[[package]]
+name = "tiffin-eth"
+version = "1.0.0"
+dependencies = [
+ "hkdf",
+ "log",
+ "sha2",
+ "tiffin-app",
+ "tiffin-ledger-eth",
+ "zeroize",
+]
 
 [[package]]
 name = "tiffin-fido"
@@ -852,9 +876,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-ledger-eth"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "k256",
+ "sha2",
+ "sha3",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-manifest"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60620e7b2723ef"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#069eb708a8b03750b0b542d15fc5c1ba755170de"
 dependencies = [
  "digest",
 ]
