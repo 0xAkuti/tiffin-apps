@@ -698,7 +698,7 @@ source = "git+https://github.com/0xAkuti/tiffin-sdk#cc200310f55cb755a26f85e49189
 
 [[package]]
 name = "tiffin-fido"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "log",
  "tiffin-app",
