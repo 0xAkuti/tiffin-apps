@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-age"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "chacha20poly1305",
  "hkdf",
@@ -802,7 +802,7 @@ dependencies = [
 [[package]]
 name = "tiffin-app"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#550399395b83b303c926466d8f8c4712f223864e"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60620e7b2723ef"
 dependencies = [
  "log",
  "tiffin-dlmalloc",
@@ -829,7 +829,7 @@ dependencies = [
 [[package]]
 name = "tiffin-dlmalloc"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#550399395b83b303c926466d8f8c4712f223864e"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60620e7b2723ef"
 
 [[package]]
 name = "tiffin-fido"
@@ -851,7 +851,7 @@ dependencies = [
 [[package]]
 name = "tiffin-manifest"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#550399395b83b303c926466d8f8c4712f223864e"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#ddc953237a2298aab25af38cbc60620e7b2723ef"
 dependencies = [
  "digest",
 ]
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-ssh"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ed25519-dalek",
  "hkdf",

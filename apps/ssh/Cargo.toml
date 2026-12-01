@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-ssh"
-version = "1.1.0"
+version = "1.2.0"
 description = "An Ed25519 SSH key that never leaves the device; every signature needs a touch"
 edition.workspace = true
 license.workspace = true
