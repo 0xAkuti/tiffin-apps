@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-age"
-version = "2.1.0"
+version = "2.2.0"
 description = "Decrypt age files, also post-quantum ones, with a key that never leaves the device"
 edition.workspace = true
 license.workspace = true
