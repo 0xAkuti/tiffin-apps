@@ -5,14 +5,30 @@
 //! explains the credential ids). Registering and signing in need a touch of the PB1 pin (or a
 //! press of PROG; on a Dabao that disconnects USB until it is released, and the browser repeats
 //! its request when the device is back: usb-bao1x `presence.rs` approves that one repeat).
+//!
+//! The `hmac-secret` extension (disk unlock, password databases, WebAuthn `prf`) needs one more
+//! secret: a seed derived once per run from the key service's X25519 key for purpose
+//! `fido-hmac` (an agreement with a fixed point, then HKDF), so it is this app's on this device,
+//! the same at every start, and the recovery words bring it back. `tiffin-ctap` derives each
+//! credential's CredRandom from it. The seed stays in this process.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use tiffin_app::{App, HidError};
 use tiffin_ctap::store::{Store, StoreError};
 use tiffin_ctap::{ctap2, hid};
+use zeroize::Zeroizing;
 
 const PURPOSE: &str = "fido";
+const HMAC_PURPOSE: &str = "fido-hmac";
+/// SHA-256 of "tiffin.fido.hmac-secret.seed-point.v1", top bit cleared: only the holder of the
+/// key service's `fido-hmac` key can compute the agreement with it.
+const HMAC_SEED_POINT: [u8; 32] = [
+    0xc7, 0x4a, 0x0b, 0xe2, 0x10, 0xe4, 0xf2, 0x9f, 0x26, 0x11, 0x33, 0x86, 0xbe, 0xd9, 0x3a, 0x89, 0xfb, 0x53,
+    0x9b, 0x71, 0xd2, 0xa0, 0x7f, 0x88, 0xfb, 0x98, 0xc6, 0x7a, 0xda, 0x30, 0x6c, 0x4f,
+];
+const HMAC_SEED_INFO: &[u8] = b"tiffin.fido.hmac-secret.seed.v1";
 /// How long a request waits for a press.
 const PRESENCE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Keepalive interval while waiting (CTAP: every 100 ms).
@@ -29,6 +45,21 @@ impl ctap2::Keys for DeviceKeys<'_> {
 
     fn sign(&mut self, input: &[u8; 32], digest: &[u8; 32]) -> Option<[u8; 64]> {
         self.0.p256_sign(PURPOSE, input, digest).ok()
+    }
+
+    fn hmac_seed(&mut self) -> Option<Zeroizing<[u8; 32]>> {
+        static SEED: OnceLock<Zeroizing<[u8; 32]>> = OnceLock::new();
+        if let Some(s) = SEED.get() {
+            return Some(s.clone());
+        }
+        let shared = self
+            .0
+            .x25519_agree(HMAC_PURPOSE, &HMAC_SEED_POINT)
+            .map_err(|e| log::warn!("no hmac-secret seed from the key service: {:?}", e))
+            .ok()?;
+        let mut seed = Zeroizing::new([0u8; 32]);
+        hkdf::Hkdf::<sha2::Sha256>::new(None, &shared[..]).expand(HMAC_SEED_INFO, &mut seed[..]).expect("32 bytes");
+        Some(SEED.get_or_init(|| seed).clone())
     }
 }
 
