@@ -32,6 +32,9 @@ const SEED_INFO: &[u8] = b"tiffin.eth.bip32-seed.v1";
 /// How long a signature waits for a touch.
 const TOUCH_MS: u32 = 30_000;
 
+/// The Ledger interface thread's stack.
+const LEDGER_STACK: usize = 32 * 1024;
+
 /// One touch wait at a time across both transports.
 static TOUCH: Mutex<()> = Mutex::new(());
 
@@ -100,7 +103,12 @@ fn ledger_loop(app: &'static App) {
 
 fn main() -> ! {
     let app: &'static App = Box::leak(Box::new(tiffin_app::init()));
-    std::thread::spawn(move || ledger_loop(app));
+    // std's default stack on Xous (128 KiB) is most of the app's RAM: signing needs far less
+    std::thread::Builder::new()
+        .stack_size(LEDGER_STACK)
+        .spawn(move || ledger_loop(app))
+        .map_err(|e| log::warn!("no thread for the Ledger interface: {:?}", e))
+        .ok();
     let mut eth = EthApp::new();
     app.serve(move |app, apdu| eth.handle(apdu, &mut DeviceSide(app)))
 }

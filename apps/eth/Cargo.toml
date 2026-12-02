@@ -20,4 +20,4 @@ id = "io.github.0xakuti.tiffin.eth"
 title = "Ethereum"
 about = "An Ethereum account on the Dabao: MetaMask, Rabby and Foundry use it as a Ledger; sign with a touch."
 permissions = ["keys", "usb-frames", "user-presence", "ledger-hid"]
-ram = "320K"
+ram = "384K"
