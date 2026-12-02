@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-hello"
-version = "2.1.0"
+version = "2.1.1"
 description = "The SDK's example app: hello, its identity, and sealing a note"
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-ramtest"
-version = "2.1.0"
+version = "2.1.1"
 description = "Test app: takes and gives back RAM on request, to check the device's RAM limits"
 edition.workspace = true
 license.workspace = true
