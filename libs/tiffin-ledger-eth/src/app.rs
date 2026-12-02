@@ -18,6 +18,7 @@
 //! `6985`, which wallets show as "rejected on the device".
 
 use k256::ecdsa::SigningKey;
+use sha3::{Digest, Keccak256};
 use zeroize::Zeroizing;
 
 use crate::{bip32, keccak, rlp};
@@ -34,9 +35,6 @@ pub const SW_WRONG_LENGTH: u16 = 0x6700;
 pub const SW_WRONG_P1P2: u16 = 0x6B00;
 pub const SW_NO_INS: u16 = 0x6D00;
 pub const SW_NO_CLA: u16 = 0x6E00;
-
-/// Longest transaction or message taken.
-pub const MAX_DATA: usize = 16 * 1024;
 
 /// What the owner is asked to approve with a touch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,9 +58,12 @@ pub trait Device {
     fn approve(&mut self, ask: Ask) -> bool;
 }
 
+/// A signing flow's state. Transactions and messages are hashed as their chunks arrive, so
+/// their size takes no memory (contract creation code can be 48 KiB).
 enum Pending {
-    Tx { path: Vec<u32>, data: Vec<u8> },
-    Message { path: Vec<u32>, len: usize, data: Vec<u8> },
+    Tx { path: Vec<u32>, rlp: rlp::TxReader, hash: Keccak256 },
+    /// `left`: message bytes still to come.
+    Message { path: Vec<u32>, left: usize, hash: Keccak256 },
 }
 
 /// One transport's state (a signing flow spans several APDUs).
@@ -193,54 +194,45 @@ impl EthApp {
         if p2 != 0 {
             return status(SW_WRONG_P1P2);
         }
-        match p1 {
+        let chunk = match p1 {
             0x00 => {
                 let Some((path, rest)) = path(data) else {
                     self.pending = None;
                     return status(SW_BAD_DATA);
                 };
-                self.pending = Some(Pending::Tx { path, data: rest.to_vec() });
+                self.pending = Some(Pending::Tx { path, rlp: rlp::TxReader::default(), hash: Keccak256::new() });
+                rest
             }
-            0x80 => match self.pending.as_mut() {
-                Some(Pending::Tx { data: d, .. }) => d.extend_from_slice(data),
-                _ => return status(SW_DENIED),
-            },
+            0x80 if matches!(self.pending, Some(Pending::Tx { .. })) => data,
+            0x80 => return status(SW_DENIED),
             _ => return status(SW_WRONG_P1P2),
-        }
-        let Some(Pending::Tx { data: d, .. }) = &self.pending else { unreachable!() };
-        let total = match rlp::tx_length(d) {
+        };
+        let Some(Pending::Tx { rlp, hash, .. }) = self.pending.as_mut() else { unreachable!() };
+        let info = match rlp.push(chunk) {
             Err(()) => {
                 self.pending = None;
                 return status(SW_BAD_DATA);
             }
-            Ok(None) => return status(SW_OK),
-            Ok(Some((_, n))) => n,
+            Ok(None) => {
+                hash.update(chunk);
+                return status(SW_OK);
+            }
+            Ok(Some(info)) => info,
         };
-        if d.len() < total && d.len() < MAX_DATA {
-            return status(SW_OK);
-        }
-        let Some(Pending::Tx { path, data: tx }) = self.pending.take() else { unreachable!() };
-        if tx.len() != total {
-            return status(SW_BAD_DATA);
-        }
-        let ty = rlp::tx_length(&tx).ok().flatten().and_then(|(t, _)| t);
-        let body = if ty.is_some() { &tx[1..] } else { &tx[..] };
-        let Some(items) = rlp::list_items(body) else { return status(SW_BAD_DATA) };
+        hash.update(chunk);
+        let Some(Pending::Tx { path, hash, .. }) = self.pending.take() else { unreachable!() };
         if !dev.approve(Ask::Transaction) {
             return status(SW_DENIED);
         }
-        let hash = keccak(&[&tx]);
+        let hash: [u8; 32] = hash.finalize().into();
         let Some((rs, rec)) = Self::sign(dev, &path, &hash) else { return status(SW_BAD_DATA) };
         let parity = rec & 1;
-        let v = match ty {
-            Some(_) => parity,
-            // legacy, EIP-155: chain id, 0, 0 after the six fields; Ledger takes the chain id's
-            // first (at most) four bytes and keeps the low byte of chainId * 2 + 35
-            None if items.len() == 9 && !items[6].is_empty() => {
-                let c = items[6][..items[6].len().min(4)].iter().fold(0u64, |a, &b| (a << 8) | b as u64);
-                ((c * 2 + 35) as u8).wrapping_add(parity)
-            }
-            None => 27 + parity,
+        let v = match (info.ty, info.chain_id) {
+            (Some(_), _) => parity,
+            // legacy, EIP-155: Ledger takes the chain id's first (at most) four bytes and keeps
+            // the low byte of chainId * 2 + 35
+            (None, Some(c)) => ((c * 2 + 35) as u8).wrapping_add(parity),
+            (None, None) => 27 + parity,
         };
         sw(&[&[v][..], &rs].concat(), SW_OK)
     }
@@ -249,38 +241,41 @@ impl EthApp {
         if p2 != 0 {
             return status(SW_WRONG_P1P2);
         }
-        match p1 {
+        let chunk = match p1 {
             0x00 => {
-                let Some((path, rest)) = path(data) else { return status(SW_BAD_DATA) };
-                if rest.len() < 4 {
+                let Some((path, rest)) = path(data) else {
+                    self.pending = None;
                     return status(SW_BAD_DATA);
-                }
-                let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
-                if len > MAX_DATA {
+                };
+                if rest.len() < 4 {
                     self.pending = None;
                     return status(SW_BAD_DATA);
                 }
-                self.pending = Some(Pending::Message { path, len, data: rest[4..].to_vec() });
+                let len = u32::from_be_bytes(rest[..4].try_into().unwrap());
+                let mut hash = Keccak256::new();
+                hash.update(format!("\x19Ethereum Signed Message:\n{}", len).as_bytes());
+                self.pending = Some(Pending::Message { path, left: len as usize, hash });
+                &rest[4..]
             }
-            0x80 => match self.pending.as_mut() {
-                Some(Pending::Message { data: d, .. }) => d.extend_from_slice(data),
-                _ => return status(SW_DENIED),
-            },
+            0x80 if matches!(self.pending, Some(Pending::Message { .. })) => data,
+            0x80 => return status(SW_DENIED),
             _ => return status(SW_WRONG_P1P2),
-        }
-        let Some(Pending::Message { len, data: d, .. }) = &self.pending else { unreachable!() };
-        if d.len() < *len {
-            return status(SW_OK);
-        }
-        let Some(Pending::Message { path, len, data: msg }) = self.pending.take() else { unreachable!() };
-        if msg.len() != len {
+        };
+        let Some(Pending::Message { left, hash, .. }) = self.pending.as_mut() else { unreachable!() };
+        if chunk.len() > *left {
+            self.pending = None;
             return status(SW_BAD_DATA);
         }
+        hash.update(chunk);
+        *left -= chunk.len();
+        if *left > 0 {
+            return status(SW_OK);
+        }
+        let Some(Pending::Message { path, hash, .. }) = self.pending.take() else { unreachable!() };
         if !dev.approve(Ask::Message) {
             return status(SW_DENIED);
         }
-        let prefix = format!("\x19Ethereum Signed Message:\n{}", len);
-        let hash = keccak(&[prefix.as_bytes(), &msg]);
+        let hash: [u8; 32] = hash.finalize().into();
         let Some((rs, rec)) = Self::sign(dev, &path, &hash) else { return status(SW_BAD_DATA) };
         sw(&[&[27 + (rec & 1)][..], &rs].concat(), SW_OK)
     }

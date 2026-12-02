@@ -183,6 +183,38 @@ fn typed_transaction_in_chunks() {
     assert_eq!(recover(&keccak(&[&tx]), r[0], &r[1..]), ADDRESS);
 }
 
+/// A list of `items` (RLP encoded already), with a long header.
+fn rlp_list(items: &[u8]) -> Vec<u8> {
+    let n = items.len().to_be_bytes();
+    let n = &n[n.iter().position(|&b| b != 0).unwrap()..];
+    [vec![0xf7 + n.len() as u8], n.to_vec(), items.to_vec()].concat()
+}
+
+/// 40 KiB of creation code as an RLP string.
+fn creation_code() -> Vec<u8> { [vec![0xb9, 0xa0, 0x00], (0..0xa000).map(|i| (i * 7 % 256) as u8).collect()].concat() }
+
+#[test]
+fn contract_creation_larger_than_any_buffer() {
+    let mut a = EthApp::new();
+    let mut d = yes();
+    // EIP-1559, no `to`: [chain id, nonce, tip, max fee, gas, to, value, data, access list]
+    let items = [hex("83aa36a7038502540be4008504a817c800839896808080"), creation_code(), vec![0xc0]].concat();
+    let tx = [vec![0x02], rlp_list(&items)].concat();
+    let r = sign_tx_chunks(&mut a, &mut d, &tx);
+    let r = ok(&r);
+    assert!(r[0] <= 1);
+    assert_eq!(recover(&keccak(&[&tx]), r[0], &r[1..]), ADDRESS);
+    // legacy, EIP-155 Sepolia: the chain id comes after the code
+    let items = [hex("098504a817c800839896808080"), creation_code(), hex("83aa36a78080")].concat();
+    let tx = rlp_list(&items);
+    let r = sign_tx_chunks(&mut a, &mut d, &tx);
+    let v = ok(&r)[0];
+    let parity = v.wrapping_sub((11155111u64 * 2 + 35) as u8);
+    assert!(parity <= 1);
+    assert_eq!(recover(&keccak(&[&tx]), parity, &ok(&r)[1..]), ADDRESS);
+    assert_eq!(d.asked, [Ask::Transaction, Ask::Transaction]);
+}
+
 #[test]
 fn transaction_refusals_and_bad_input() {
     let tx = hex("ec098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a764000080018080");
@@ -212,6 +244,19 @@ fn personal_message() {
     let hash = keccak(&[b"\x19Ethereum Signed Message:\n400", &msg]);
     assert_eq!(recover(&hash, r[0] - 27, &r[1..]), ADDRESS);
     assert_eq!(d.asked, [Ask::Message]);
+    // 20 KiB in 255-byte chunks, as hw-app-eth sends it
+    let msg: Vec<u8> = (0..20 * 1024).map(|i| (i % 253) as u8).collect();
+    let payload = [path_bytes(&PATH), (msg.len() as u32).to_be_bytes().to_vec(), msg.clone()].concat();
+    let mut r = vec![];
+    for (i, c) in payload.chunks(255).enumerate() {
+        r = a.handle(&apdu(0xE0, 0x08, if i == 0 { 0 } else { 0x80 }, 0, c), &mut d);
+    }
+    let r = ok(&r);
+    let hash = keccak(&[b"\x19Ethereum Signed Message:\n20480", &msg]);
+    assert_eq!(recover(&hash, r[0] - 27, &r[1..]), ADDRESS);
+    // more than announced
+    let first = [path_bytes(&PATH), 2u32.to_be_bytes().to_vec(), b"abc".to_vec()].concat();
+    assert_eq!(a.handle(&apdu(0xE0, 0x08, 0, 0, &first), &mut d), [0x6A, 0x80]);
     // refused
     let first = [path_bytes(&PATH), 3u32.to_be_bytes().to_vec(), b"abc".to_vec()].concat();
     assert_eq!(a.handle(&apdu(0xE0, 0x08, 0, 0, &first), &mut Dev { answers: vec![false], asked: vec![] }), [0x69, 0x85]);
