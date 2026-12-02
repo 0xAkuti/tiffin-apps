@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-eth"
-version = "2.0.0"
+version = "2.1.0"
 description = "The Ethereum accounts of the recovery phrase, which wallets use as a Ledger; every signature needs a touch"
 edition.workspace = true
 license.workspace = true

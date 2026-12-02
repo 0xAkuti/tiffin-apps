@@ -845,7 +845,7 @@ source = "git+https://github.com/0xAkuti/tiffin-sdk#48602e27aab299e8c2b74154b05c
 
 [[package]]
 name = "tiffin-eth"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "log",
  "tiffin-app",
