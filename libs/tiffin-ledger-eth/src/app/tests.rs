@@ -240,10 +240,13 @@ fn configuration_and_other_commands() {
     let r = a.handle(&apdu(0xB0, 0x01, 0, 0, &[]), &mut d);
     assert_eq!(ok(&r), b"\x01\x08Ethereum\x061.9.18\x01\x00");
     // clear-signing information is accepted (and ignored)
-    for ins in [0x0A, 0x12, 0x14, 0x16, 0x22, 0x30] {
+    for ins in [0x0A, 0x12, 0x14, 0x16, 0x22, 0x24, 0x26, 0x30, 0x32, 0x36, 0x3A] {
         assert_eq!(a.handle(&apdu(0xE0, ins, 0, 0, b"info"), &mut d), [0x90, 0x00]);
     }
+    // the challenge; an EIP-7702 authorization (a signature, not information)
     assert_eq!(a.handle(&apdu(0xE0, 0x20, 0, 0, &[]), &mut d), [0x6D, 0x00]);
+    let auth = [path_bytes(&PATH), vec![0, 9, 0, 1, 1, 1, 20], vec![0x11; 20]].concat();
+    assert_eq!(a.handle(&apdu(0xE0, 0x34, 1, 0, &auth), &mut d), [0x6D, 0x00]);
     assert_eq!(a.handle(&apdu(0xE1, 0x02, 0, 0, &[]), &mut d), [0x6E, 0x00]);
     assert_eq!(a.handle(&[0xE0, 0x02, 0, 0, 5, 1], &mut d), [0x67, 0x00]);
     assert!(d.asked.is_empty());

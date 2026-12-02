@@ -9,8 +9,8 @@
 //! | E0 06 | app configuration | blind signing on, [`VERSION`] |
 //! | E0 08 | sign a personal message, in chunks | a touch, then v r s |
 //! | E0 0C P2 00 | sign EIP-712 from the domain and message hashes | a touch, then v r s |
-//! | E0 0A 12 14 16 22 26-3A | information for clear signing (tokens, plugins, names, networks) | accepted, ignored |
-//! | others | full EIP-712 (1A 1C 1E), challenge (20), ETH2, privacy | `6D00` (not supported) |
+//! | E0 0A 12 14 16 22-32 36-3A | information for clear signing (tokens, plugins, names, networks, Safe accounts) | accepted, ignored |
+//! | others | full EIP-712 (1A 1C 1E), challenge (20), EIP-7702 authorization (34), ETH2, privacy | `6D00` (not supported) |
 //!
 //! Signatures are RFC 6979 and low-s, `v` as Ledger encodes it: typed transactions the parity,
 //! legacy ones `chainId * 2 + 35 + parity` truncated to a byte (ledgerjs restores it), or 27 +
@@ -156,8 +156,9 @@ impl EthApp {
             (0xE0, 0x06) => sw(&[0x01, VERSION[0], VERSION[1], VERSION[2]], SW_OK),
             (0xE0, 0x08) => self.sign_message(p1, p2, data, dev),
             (0xE0, 0x0C) => self.sign_eip712_hashed(p1, p2, data, dev),
-            // clear-signing information: nothing to show it on
-            (0xE0, 0x0A | 0x12 | 0x14 | 0x16 | 0x22 | 0x26..=0x3A) => status(SW_OK),
+            // clear-signing information: nothing to show it on (0x34 signs an EIP-7702
+            // authorization, which isn't supported)
+            (0xE0, 0x0A | 0x12 | 0x14 | 0x16 | 0x22..=0x32 | 0x36..=0x3A) => status(SW_OK),
             (0xE0, _) => status(SW_NO_INS),
             _ => status(SW_NO_CLA),
         }
