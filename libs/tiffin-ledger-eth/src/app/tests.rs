@@ -20,11 +20,40 @@ struct Dev {
 }
 
 impl Device for Dev {
-    fn seed(&mut self) -> Option<Zeroizing<[u8; 64]>> { Some(Zeroizing::new(hex(SEED).try_into().unwrap())) }
+    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>> { Some(branch_of(&hex(SEED))) }
     fn approve(&mut self, ask: Ask) -> bool {
         self.asked.push(ask);
         if self.answers.is_empty() { false } else { self.answers.remove(0) }
     }
+}
+
+/// The device's part: `m/44'/60'` of the seed (the key service derives it with its own BIP 32).
+fn branch_of(seed: &[u8]) -> Zeroizing<[u8; 64]> {
+    let (k, c) = bip32::node(seed, &BRANCH).unwrap();
+    let mut out = Zeroizing::new([0u8; 64]);
+    out[..32].copy_from_slice(&k.to_bytes());
+    out[32..].copy_from_slice(&c[..]);
+    out
+}
+
+#[test]
+fn the_branch_is_the_key_services() {
+    // m/44'/60' of "abandon ... about" as tiffin-wallet (xous-core) derives it on the device
+    let b = branch_of(&hex(SEED));
+    assert_eq!(b[..32], hex("eea62fd3712ad7ff27f7145280d07f0041a51ef2f35432d6b488cb294cf79bef")[..]);
+    assert_eq!(b[32..], hex("ff0603122d4dc5bf9b36606ef1b1b6e5a6c9e79fc6a4b08f7e871eee10457a71")[..]);
+}
+
+#[test]
+fn paths_outside_the_branch_are_refused() {
+    let mut app = EthApp::new();
+    for p in [&[44 | H, H, H, 0, 0][..], &[44 | H][..], &[H, 60 | H, H][..], &[49 | H, 60 | H, H, 0, 0][..]] {
+        let r = app.handle(&apdu(0xE0, 0x02, 0, 0, &path_bytes(p)), &mut yes());
+        assert_eq!(r, vec![0x6A, 0x80], "{:?}", p);
+    }
+    // the branch itself and anything below it are fine
+    let r = app.handle(&apdu(0xE0, 0x02, 0, 0, &path_bytes(&[44 | H, 60 | H])), &mut yes());
+    assert_eq!(r[r.len() - 2..], [0x90, 0x00]);
 }
 
 fn yes() -> Dev { Dev { answers: vec![true; 8], asked: vec![] } }

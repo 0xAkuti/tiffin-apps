@@ -47,10 +47,15 @@ pub enum Ask {
     TypedData,
 }
 
+/// `m/44'/60'`: the branch the device gives the app (`wallet-eth`), as a Ledger's Ethereum app
+/// is limited to it.
+pub const BRANCH: [u32; 2] = [44 | bip32::HARDENED, 60 | bip32::HARDENED];
+
 /// The device, as the protocol sees it.
 pub trait Device {
-    /// The app's 64-byte BIP 32 seed.
-    fn seed(&mut self) -> Option<Zeroizing<[u8; 64]>>;
+    /// The BIP 32 node `m/44'/60'` (key || chain code) of the device's seed: the Ethereum branch
+    /// every wallet uses with the same recovery phrase. Paths outside it are refused.
+    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>>;
     /// Waits for the owner's touch: true to go ahead (false: refused or nobody touched).
     fn approve(&mut self, ask: Ask) -> bool;
 }
@@ -106,10 +111,16 @@ pub fn address_of(key: &SigningKey) -> ([u8; 65], [u8; 20]) {
 impl EthApp {
     pub fn new() -> Self { Self::default() }
 
-    fn key(dev: &mut impl Device, path: &[u32]) -> Option<SigningKey> {
-        let seed = dev.seed()?;
-        bip32::derive(&seed[..], path).map(SigningKey::from)
+    /// The key and chain code at `path`, which must be inside the branch (`BRANCH`).
+    fn node(dev: &mut impl Device, path: &[u32]) -> Option<(k256::SecretKey, Zeroizing<[u8; 32]>)> {
+        if path.len() < BRANCH.len() || path[..BRANCH.len()] != BRANCH {
+            return None;
+        }
+        let branch = dev.branch()?;
+        bip32::below(&branch[..32], &branch[32..], &path[BRANCH.len()..])
     }
+
+    fn key(dev: &mut impl Device, path: &[u32]) -> Option<SigningKey> { Self::node(dev, path).map(|(k, _)| SigningKey::from(k)) }
 
     /// (r || s, recovery id) of a hash, with the key at `path`.
     fn sign(dev: &mut impl Device, path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)> {
@@ -161,9 +172,7 @@ impl EthApp {
         if !(rest.is_empty() || rest.len() == 8) {
             return status(SW_BAD_DATA);
         }
-        let Some(seed) = dev.seed() else { return status(SW_BAD_DATA) };
-        let Some((key, chain)) = bip32::node(&seed[..], &path) else { return status(SW_BAD_DATA) };
-        drop(seed);
+        let Some((key, chain)) = Self::node(dev, &path) else { return status(SW_BAD_DATA) };
         let (public, addr) = address_of(&SigningKey::from(key));
         if p1 == 1 && !dev.approve(Ask::Address) {
             return status(SW_DENIED);

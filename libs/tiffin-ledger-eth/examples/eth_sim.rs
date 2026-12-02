@@ -4,13 +4,15 @@
 //!
 //!     eth_sim [SEED_HEX] [PRESENCE_FILE]
 //!
-//! SEED_HEX: the 64-byte BIP 32 seed (default: BIP 39 "abandon ... about"). PRESENCE_FILE says
+//! SEED_HEX: the 64-byte BIP 39 seed (default: "abandon ... about"), of which the simulated key
+//! service gives the app `m/44'/60'`, as the device's does. PRESENCE_FILE says
 //! how the owner answers a touch request: `yes` (default) or `no`.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use tiffin_ledger_eth::app::{Ask, Device, EthApp};
+use tiffin_ledger_eth::app::{Ask, Device, EthApp, BRANCH};
+use tiffin_ledger_eth::bip32;
 use tiffin_ledger_eth::hid;
 use zeroize::Zeroizing;
 
@@ -24,7 +26,13 @@ struct Sim {
 }
 
 impl Device for Sim {
-    fn seed(&mut self) -> Option<Zeroizing<[u8; 64]>> { Some(Zeroizing::new(self.seed)) }
+    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>> {
+        let (k, c) = bip32::node(&self.seed, &BRANCH)?;
+        let mut out = Zeroizing::new([0u8; 64]);
+        out[..32].copy_from_slice(&k.to_bytes());
+        out[32..].copy_from_slice(&c[..]);
+        Some(out)
+    }
     fn approve(&mut self, ask: Ask) -> bool {
         let say = self.presence.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         eprintln!("sim: touch asked for {:?}: {}", ask, if say.trim() == "no" { "refused" } else { "approved" });

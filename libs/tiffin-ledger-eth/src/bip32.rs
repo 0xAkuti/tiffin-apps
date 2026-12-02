@@ -1,4 +1,5 @@
-//! BIP 32 private key derivation on secp256k1 (hardened and normal steps), from a 64-byte seed.
+//! BIP 32 private key derivation on secp256k1 (hardened and normal steps), from a 64-byte seed or
+//! from a node the device gives (the app's branch, `m/44'/60'`).
 
 use hmac::{Hmac, Mac};
 use k256::elliptic_curve::PrimeField;
@@ -23,8 +24,16 @@ fn hmac512(key: &[u8], parts: &[&[u8]]) -> Zeroizing<[u8; 64]> {
 /// case of an invalid step.
 pub fn node(seed: &[u8], path: &[u32]) -> Option<(SecretKey, Zeroizing<[u8; 32]>)> {
     let i = hmac512(b"Bitcoin seed", &[seed]);
-    let mut k: NonZeroScalar = Option::from(NonZeroScalar::from_repr(FieldBytes::clone_from_slice(&i[..32])))?;
-    let mut c = Zeroizing::new(<[u8; 32]>::try_from(&i[32..]).unwrap());
+    below(&i[..32], &i[32..], path)
+}
+
+/// The key and chain code at `path` below the node (`key`, `chain`).
+pub fn below(key: &[u8], chain: &[u8], path: &[u32]) -> Option<(SecretKey, Zeroizing<[u8; 32]>)> {
+    if key.len() != 32 || chain.len() != 32 {
+        return None;
+    }
+    let mut k: NonZeroScalar = Option::from(NonZeroScalar::from_repr(FieldBytes::clone_from_slice(key)))?;
+    let mut c = Zeroizing::new(<[u8; 32]>::try_from(chain).unwrap());
     for &step in path {
         let i = if step & HARDENED != 0 {
             let kb = Zeroizing::new(k.to_bytes());
