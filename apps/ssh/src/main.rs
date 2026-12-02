@@ -16,10 +16,10 @@
 //! | 2 sign | data (1-1900 bytes) | Ed25519 signature (64), after a touch; then how it was approved u8 (0 a tap, 1 a hold that opened a touch window, 2 the open window) and the seconds left in the window u16le (1.2 and later) |
 //!
 //! Status: 0 ok, 1 bad request, 2 no touch (timed out), 3 key service refused, 4 busy (another
-//! app is waiting for a touch), 5 refused on the device (a double tap).
+//! app is waiting for a touch), 5 refused on the device (a touch of PC1).
 //!
 //! A hold of the touch pad instead of a tap opens a 5-minute window in which signatures need
-//! no touch (a rebase that signs 30 commits); `tiffin lock` or a double tap while nothing waits
+//! no touch (a rebase that signs 30 commits); `tiffin lock` or a touch of PC1 while nothing waits
 //! ends it.
 
 use std::sync::OnceLock;

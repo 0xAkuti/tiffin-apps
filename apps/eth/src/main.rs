@@ -10,7 +10,7 @@
 //! (`wallet-eth`); BIP 32 below it along the path the wallet asks for. So the accounts are the
 //! ones every wallet makes from the device's recovery phrase (no passphrase).
 //! The branch stays in this process. Every signature, and showing an address "on the device",
-//! waits for a touch; a double tap refuses (`6985`, "rejected on the device").
+//! waits for a touch; a touch of PC1 refuses (`6985`, "rejected on the device").
 
 use std::sync::{Mutex, OnceLock};
 
@@ -49,7 +49,7 @@ impl Device for DeviceSide<'_> {
 
     fn approve(&mut self, ask: Ask) -> bool {
         let _one = TOUCH.lock().unwrap_or_else(|e| e.into_inner());
-        log::info!("touch the Dabao to approve: {:?} (double tap to refuse)", ask);
+        log::info!("touch the Dabao to approve: {:?} (touch PC1 to refuse)", ask);
         match self.0.wait_for_press(TOUCH_MS) {
             Ok(()) => true,
             Err(HidError::Refused) => {

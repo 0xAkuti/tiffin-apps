@@ -50,7 +50,7 @@ pub enum Status {
     BadInput = 4,
     /// The stanza is this device's, but nobody touched the device within 30 s.
     NoTouch = 5,
-    /// The stanza is this device's, and the owner refused on the device (a double tap).
+    /// The stanza is this device's, and the owner refused on the device (a touch of PC1).
     Refused = 6,
 }
 

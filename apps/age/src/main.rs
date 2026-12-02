@@ -12,10 +12,10 @@
 //! process; the host gets the recipient and, per stanza, the 16-byte file key.
 //!
 //! Every file key is handed out only after a touch of the device (`user-presence`): a program
-//! on the computer can't decrypt behind the owner's back, and a double tap refuses. The stanza
+//! on the computer can't decrypt behind the owner's back, and a touch of PC1 refuses. The stanza
 //! is opened first, so a touch is asked for only when the file really is for this device. A
 //! hold of the touch pad instead of a tap opens a 5-minute window in which file keys need no
-//! touch (for a folder of files); `tiffin lock` or a double tap while nothing waits ends it.
+//! touch (for a folder of files); `tiffin lock` or a touch of PC1 while nothing waits ends it.
 //!
 //! The app is not a Xous server: its only input is frames from the host through the USB
 //! router (`usb-frames`), so no other app can use it as a decryption oracle.
@@ -97,7 +97,7 @@ const TOUCH_MS: u32 = 30_000;
 /// The reply for an opened stanza: the file key, after a touch (or in an open touch window),
 /// then how it was approved and the seconds left in the window.
 fn after_touch(app: &App, mut key: [u8; 16]) -> Vec<u8> {
-    log::info!("touch the Dabao to decrypt (hold for 5 minutes; double tap to refuse)");
+    log::info!("touch the Dabao to decrypt (hold for 5 minutes; PC1 refuses)");
     let out = match app.wait_for_touch_or_window(TOUCH_MS) {
         Ok(a) => {
             let (how, ms) = match a {

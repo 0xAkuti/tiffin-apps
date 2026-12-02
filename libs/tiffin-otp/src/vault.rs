@@ -35,7 +35,7 @@ pub const ST_NO_TOUCH: u8 = 5;
 pub const ST_TIME: u8 = 6;
 /// The device's storage failed (or the device has no keys yet).
 pub const ST_STORAGE: u8 = 7;
-/// The owner refused on the device (a double tap).
+/// The owner refused on the device (a touch of PC1).
 pub const ST_REFUSED: u8 = 8;
 
 pub const MAX_NAME: usize = 32;

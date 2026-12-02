@@ -14,7 +14,7 @@
 //!
 //! Signatures are RFC 6979 and low-s, `v` as Ledger encodes it: typed transactions the parity,
 //! legacy ones `chainId * 2 + 35 + parity` truncated to a byte (ledgerjs restores it), or 27 +
-//! parity without a chain id; messages 27 + parity. A refusal (double tap) or no touch answers
+//! parity without a chain id; messages 27 + parity. A refusal (PC1) or no touch answers
 //! `6985`, which wallets show as "rejected on the device".
 
 use k256::ecdsa::SigningKey;

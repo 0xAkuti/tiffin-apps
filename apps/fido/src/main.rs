@@ -111,7 +111,7 @@ impl ctap2::User for DeviceUser<'_> {
             match self.app.wait_for_press(KEEPALIVE_MS) {
                 Ok(()) => return ctap2::Up::Yes,
                 Err(HidError::Timeout) => {}
-                // refused on the device (a double tap): CTAP's "the user declined"
+                // refused on the device (the refuse pad, PC1): CTAP's "the user declined"
                 Err(HidError::Refused) => return ctap2::Up::Denied,
                 Err(e) => {
                     log::warn!("can't ask for a press: {:?}", e);
