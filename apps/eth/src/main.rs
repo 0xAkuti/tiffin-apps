@@ -71,9 +71,13 @@ fn ledger_loop(app: &'static App) {
         let r = match app.ledger_recv(u32::MAX) {
             Ok(r) => r,
             Err(HidError::Denied) => {
-                // firmware without the interface, or another app holds it: frames only
-                log::info!("no Ledger-compatible interface here; serving frames only");
-                return;
+                // firmware without the interface, another app holds it, or this app is being
+                // stopped (the router hands back the waiting receive first): frames only. The
+                // thread idles, silently, rather than ending: nothing is in flight (a log
+                // record, a thread exit) while the app manager ends the process.
+                loop {
+                    xous::wait_event();
+                }
             }
             Err(e) => {
                 log::warn!("ledger interface: {:?}", e);

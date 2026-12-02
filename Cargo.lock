@@ -850,6 +850,7 @@ dependencies = [
  "log",
  "tiffin-app",
  "tiffin-ledger-eth",
+ "xous",
  "zeroize",
 ]
 

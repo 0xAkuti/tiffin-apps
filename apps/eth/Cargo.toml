@@ -12,6 +12,7 @@ tiffin-app.workspace = true
 tiffin-ledger-eth = { path = "../../libs/tiffin-ledger-eth" }
 log.workspace = true
 zeroize.workspace = true
+xous = "0.9.71"
 
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.eth"
