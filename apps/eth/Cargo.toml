@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-eth"
-version = "2.1.0"
+version = "2.1.1"
 description = "The Ethereum accounts of the recovery phrase, which wallets use as a Ledger; every signature needs a touch"
 edition.workspace = true
 license.workspace = true
@@ -19,4 +19,4 @@ id = "io.github.0xakuti.tiffin.eth"
 title = "Ethereum"
 about = "Your recovery phrase's Ethereum accounts, the same as in other wallets: MetaMask, Rabby and Foundry use the Dabao as a Ledger; sign with a touch."
 permissions = ["usb-frames", "user-presence", "ledger-hid", "wallet-eth"]
-ram = "384K"
+ram = "136K"

@@ -20,7 +20,7 @@ id = "io.github.0xakuti.tiffin.fido"
 title = "Security key"
 about = "Sign in to websites with a touch: a security key with passkeys."
 permissions = ["keys", "fido", "user-presence", "storage"]
-ram = "336K"
+ram = "112K"
 
 # the computer side: browsers use security keys directly (Tiffin docs/app-commands.md)
 adapter = "browser"

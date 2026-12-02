@@ -17,4 +17,4 @@ id = "io.github.0xakuti.tiffin.ramtest"
 title = "RAM test"
 about = "A test app that takes and gives back memory on request."
 permissions = ["usb-frames"]
-ram = "256K"
+ram = "144K"

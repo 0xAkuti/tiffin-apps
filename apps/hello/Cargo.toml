@@ -16,7 +16,7 @@ id = "io.github.0xakuti.tiffin.hello"
 title = "Hello"
 about = "The SDK's example app: says hello, and seals notes only this Dabao can open."
 permissions = ["keys", "usb-frames"]
-ram = "192K"
+ram = "80K"
 
 # The app's commands on the computer: `tiffin hello hello NAME` and so on, set up by
 # `tiffin install` (no program to write or install; Tiffin docs/app-commands.md).

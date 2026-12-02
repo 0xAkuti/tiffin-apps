@@ -20,4 +20,4 @@ id = "io.github.0xakuti.tiffin.ssh"
 title = "SSH key"
 about = "An SSH key that never leaves the Dabao: log in and sign with a touch."
 permissions = ["keys", "usb-frames", "user-presence"]
-ram = "320K"
+ram = "124K"
