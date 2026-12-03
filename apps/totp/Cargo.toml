@@ -16,6 +16,7 @@ zeroize.workspace = true
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.totp"
 title = "Authenticator"
+developer = "akuti"
 about = "Sign-in codes for 2-step login. Your accounts stay on the Dabao, and each code needs a touch."
 permissions = ["keys", "usb-frames", "user-presence", "storage"]
 ram = "108K"

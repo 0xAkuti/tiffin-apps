@@ -20,6 +20,7 @@ chacha20poly1305 = { version = "0.10.1", default-features = false }
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.age"
 title = "age keys"
+developer = "akuti"
 about = "Decrypt age files, also post-quantum ones, with a key that never leaves the Dabao."
 permissions = ["keys", "usb-frames", "user-presence"]
 ram = "152K"

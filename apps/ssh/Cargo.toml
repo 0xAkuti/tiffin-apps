@@ -18,6 +18,7 @@ ed25519-dalek = { version = "2.1.1", default-features = false, features = ["zero
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.ssh"
 title = "SSH key"
+developer = "akuti"
 about = "An SSH key that never leaves the Dabao: log in and sign with a touch."
 permissions = ["keys", "usb-frames", "user-presence"]
 ram = "124K"

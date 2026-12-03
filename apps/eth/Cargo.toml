@@ -17,6 +17,7 @@ xous = "0.9.71"
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.eth"
 title = "Ethereum"
+developer = "akuti"
 about = "Your recovery phrase's Ethereum accounts, the same as in other wallets: MetaMask, Rabby and Foundry use the Dabao as a Ledger; sign with a touch."
 permissions = ["usb-frames", "user-presence", "ledger-hid", "wallet-eth"]
 ram = "136K"

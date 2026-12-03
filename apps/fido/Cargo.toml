@@ -18,6 +18,7 @@ hkdf = "0.12.4"
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.fido"
 title = "Security key"
+developer = "akuti"
 about = "Sign in to websites with a touch: a security key with passkeys."
 permissions = ["keys", "fido", "user-presence", "storage"]
 ram = "112K"

@@ -15,6 +15,7 @@ log.workspace = true
 [package.metadata.tiffin]
 id = "io.github.0xakuti.tiffin.ramtest"
 title = "RAM test"
+developer = "akuti"
 about = "A test app that takes and gives back memory on request."
 permissions = ["usb-frames"]
 ram = "144K"
