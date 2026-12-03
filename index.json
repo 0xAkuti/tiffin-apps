@@ -7,7 +7,8 @@
       "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "age",
       "package": "tiffin-age",
-      "source": "github:0xAkuti/tiffin-apps"
+      "source": "github:0xAkuti/tiffin-apps",
+      "developer_name": "Tiffin"
     },
     {
       "app_id": "io.github.0xakuti.tiffin.fido",
@@ -16,7 +17,8 @@
       "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "fido",
       "package": "tiffin-fido",
-      "source": "github:0xAkuti/tiffin-apps"
+      "source": "github:0xAkuti/tiffin-apps",
+      "developer_name": "Tiffin"
     },
     {
       "app_id": "io.github.0xakuti.tiffin.hello",
@@ -25,7 +27,8 @@
       "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "hello",
       "package": "tiffin-hello",
-      "source": "github:0xAkuti/tiffin-apps"
+      "source": "github:0xAkuti/tiffin-apps",
+      "developer_name": "Tiffin"
     },
     {
       "app_id": "io.github.0xakuti.tiffin.totp",
@@ -34,7 +37,8 @@
       "homepage": "https://github.com/0xAkuti/tiffin-apps",
       "name": "totp",
       "package": "tiffin-totp",
-      "source": "github:0xAkuti/tiffin-apps"
+      "source": "github:0xAkuti/tiffin-apps",
+      "developer_name": "Tiffin"
     }
   ],
   "format": 1,
