@@ -109,6 +109,88 @@ pub fn address_of(key: &SigningKey) -> ([u8; 65], [u8; 20]) {
     (public, addr)
 }
 
+/// Tiffin's own requests on the frames transport (not Ledger's protocol): a first byte no APDU
+/// starts with. Answered with a status byte (0 ok, 1 bad request, 3 no key) and data, as the
+/// `tiffin eth` commands read them (Tiffin `docs/eth.md`).
+pub const TIFFIN_ACCOUNTS: u8 = 0x01;
+/// Accounts listed per request: each takes three BIP 32 steps' worth of point multiplications.
+pub const MAX_ACCOUNTS: u8 = 10;
+
+/// Where a wallet puts account `n` (the two schemes wallets offer for a Ledger).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    /// Ledger Live: `m/44'/60'/n'/0/0`.
+    LedgerLive = 1,
+    /// BIP 44 as MetaMask and most software wallets: `m/44'/60'/0'/0/n`.
+    Standard = 2,
+}
+
+impl Scheme {
+    pub fn path(self, n: u32) -> [u32; 5] {
+        let h = bip32::HARDENED;
+        match self {
+            Scheme::LedgerLive => [44 | h, 60 | h, n | h, 0, 0],
+            Scheme::Standard => [44 | h, 60 | h, h, 0, n],
+        }
+    }
+    pub fn path_text(self, n: u32) -> String {
+        match self {
+            Scheme::LedgerLive => format!("m/44'/60'/{}'/0/0", n),
+            Scheme::Standard => format!("m/44'/60'/0'/0/{}", n),
+        }
+    }
+}
+
+/// Answers a Tiffin request, or None for anything else (an APDU, for [`EthApp::handle`]).
+///
+/// | Request | Reply on ok |
+/// | --- | --- |
+/// | `01` scheme u8 (1 Ledger Live, 2 standard), first u32le (below 2^31), count u8 (1-10) | for each account: number u32le, path (str8), address (str8, `0x` and EIP-55) |
+///
+/// Listing shows addresses only, so it needs no touch (as a Ledger's "get address" without
+/// showing it on its screen).
+pub fn tiffin_request(request: &[u8], dev: &mut impl Device) -> Option<Vec<u8>> {
+    let (&op, data) = request.split_first()?;
+    if op != TIFFIN_ACCOUNTS {
+        return None;
+    }
+    let bad = Some(vec![1u8]);
+    if data.len() != 6 {
+        return bad;
+    }
+    let scheme = match data[0] {
+        1 => Scheme::LedgerLive,
+        2 => Scheme::Standard,
+        _ => return bad,
+    };
+    let first = u32::from_le_bytes(data[1..5].try_into().unwrap());
+    let count = data[5];
+    if count == 0 || count > MAX_ACCOUNTS || first.checked_add(count as u32 - 1).map_or(true, |l| l >= bip32::HARDENED) {
+        return bad;
+    }
+    let Some(branch) = dev.branch() else { return Some(vec![3]) };
+    // the steps all accounts share, once: Ledger Live's none, standard's 0'/0
+    let shared: &[u32] = match scheme {
+        Scheme::LedgerLive => &[],
+        Scheme::Standard => &[bip32::HARDENED, 0],
+    };
+    let Some((pk, pc)) = bip32::below(&branch[..32], &branch[32..], shared) else { return Some(vec![3]) };
+    let pk = Zeroizing::new(pk.to_bytes());
+    let mut out = vec![0u8];
+    for n in first..first + count as u32 {
+        let rest = &scheme.path(n)[BRANCH.len() + shared.len()..];
+        let Some((k, _)) = bip32::below(&pk[..], &pc[..], rest) else { return Some(vec![3]) };
+        let (_, addr) = address_of(&SigningKey::from(k));
+        let (path, address) = (scheme.path_text(n), format!("0x{}", checksummed(&addr)));
+        out.extend_from_slice(&n.to_le_bytes());
+        out.push(path.len() as u8);
+        out.extend_from_slice(path.as_bytes());
+        out.push(address.len() as u8);
+        out.extend_from_slice(address.as_bytes());
+    }
+    Some(out)
+}
+
 impl EthApp {
     pub fn new() -> Self { Self::default() }
 

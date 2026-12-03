@@ -305,3 +305,58 @@ fn checksum_vectors() {
         assert_eq!(checksummed(&raw), a);
     }
 }
+
+fn accounts(scheme: u8, first: u32, count: u8) -> Vec<u8> {
+    tiffin_request(&[&[TIFFIN_ACCOUNTS, scheme][..], &first.to_le_bytes(), &[count]].concat(), &mut yes()).unwrap()
+}
+
+/// (number, path, address) records of a reply.
+fn records(r: &[u8]) -> Vec<(u32, String, String)> {
+    assert_eq!(r[0], 0);
+    let (mut d, mut out) = (&r[1..], vec![]);
+    while !d.is_empty() {
+        let n = u32::from_le_bytes(d[..4].try_into().unwrap());
+        let pl = d[4] as usize;
+        let path = String::from_utf8(d[5..5 + pl].to_vec()).unwrap();
+        let al = d[5 + pl] as usize;
+        let addr = String::from_utf8(d[6 + pl..6 + pl + al].to_vec()).unwrap();
+        out.push((n, path, addr));
+        d = &d[6 + pl + al..];
+    }
+    out
+}
+
+#[test]
+fn accounts_on_both_paths() {
+    // "abandon ... about": the addresses every wallet shows (MetaMask's first three; Ledger
+    // Live's account 0 is the same key, its account 1 is m/44'/60'/1'/0/0)
+    let std = records(&accounts(2, 0, 3));
+    assert_eq!(std[0], (0, "m/44'/60'/0'/0/0".into(), format!("0x{}", ADDRESS)));
+    assert_eq!(std[1].2, "0x6Fac4D18c912343BF86fa7049364Dd4E424Ab9C0");
+    assert_eq!(std[2].2, "0xb6716976A3ebe8D39aCEB04372f22Ff8e6802D7A");
+    let live = records(&accounts(1, 0, 2));
+    assert_eq!(live[0].2, std[0].2);
+    assert_eq!(live[1].1, "m/44'/60'/1'/0/0");
+    // each address is what "get address" gives for its path
+    let mut app = EthApp::new();
+    for (_, path, addr) in records(&accounts(1, 5, 2)).into_iter().chain(records(&accounts(2, 7, 1))) {
+        let steps: Vec<u32> = path[2..].split('/').map(|s| s.strip_suffix('\'').map_or_else(|| s.parse().unwrap(), |h| h.parse::<u32>().unwrap() | H)).collect();
+        let r = app.handle(&apdu(0xE0, 0x02, 0, 0, &path_bytes(&steps)), &mut yes());
+        assert_eq!(&r[67..107], addr[2..].as_bytes(), "{}", path);
+    }
+}
+
+#[test]
+fn accounts_requests_are_checked() {
+    assert_eq!(accounts(3, 0, 1), vec![1]);
+    assert_eq!(accounts(1, 0, 0), vec![1]);
+    assert_eq!(accounts(1, 0, MAX_ACCOUNTS + 1), vec![1]);
+    assert_eq!(accounts(1, H - 1, 2), vec![1]);
+    assert_eq!(records(&accounts(1, H - 1, 1)).len(), 1);
+    assert_eq!(tiffin_request(&[TIFFIN_ACCOUNTS, 1, 0], &mut yes()), Some(vec![1]));
+    // APDUs aren't Tiffin requests, and listing never asks for a touch
+    assert_eq!(tiffin_request(&apdu(0xE0, 0x06, 0, 0, &[]), &mut yes()), None);
+    let mut d = yes();
+    tiffin_request(&[&[TIFFIN_ACCOUNTS, 2][..], &0u32.to_le_bytes(), &[2]].concat(), &mut d);
+    assert!(d.asked.is_empty());
+}
