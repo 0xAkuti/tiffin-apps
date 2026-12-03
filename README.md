@@ -11,6 +11,9 @@ repository is also the example of how an app repository is laid out.
 | [ssh](apps/ssh) | `io.github.0xakuti.tiffin.ssh` | an Ed25519 SSH key that never leaves the device; each signature needs a touch | `tiffin ssh-agent` |
 | [eth](apps/eth) | `io.github.0xakuti.tiffin.eth` | the recovery phrase's Ethereum accounts; wallets use the Dabao as a Ledger | MetaMask, Rabby, Foundry; `tiffin eth accounts` |
 | [nostr](apps/nostr) | `io.github.0xakuti.tiffin.nostr` | the recovery phrase's Nostr key (NIP-06): signs events and does NIP-44 with a touch | the web app's remote signer, `tiffin nostr` |
+| [passwords](apps/passwords) | `io.github.0xakuti.tiffin.passwords` | logins kept on the device; passwords made by its TRNG, each shown after a touch | the web app, `tiffin pass ...` (declared commands) |
+| [dice](apps/dice) | `io.github.0xakuti.tiffin.dice` | dice from the TRNG, each roll signed so nobody can fake one | the web app, `tiffin dice roll` |
+| [blackjack](apps/blackjack) | `io.github.0xakuti.tiffin.blackjack` | blackjack from a deck the device signs before dealing and shows after; chips kept on the device | the web app |
 | [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `tiffin hello ...` (declared commands) |
 | [ramtest](apps/ramtest) | `io.github.0xakuti.tiffin.ramtest` | a test app that takes and gives back RAM | `tiffin dev send` |
 
@@ -30,7 +33,7 @@ All apps are signed with the Tiffin developer key `f8d612f1838b9601`
 
 ```
 apps/<app>/          one package per app; [package.metadata.tiffin] in its Cargo.toml
-libs/                crates shared with host tools (frame protocols, OTP, CTAP, Ledger's Ethereum, Nostr)
+libs/                crates shared with host tools (frame protocols, OTP, CTAP, Ledger's Ethereum, Nostr, passwords, games)
 index.json           the app index: `tiffin index add https://raw.githubusercontent.com/0xAkuti/tiffin-apps/main/index.json`
 .github/workflows/   ci.yml (build every app), release.yml (signed release on a v* tag)
 ```
@@ -40,7 +43,7 @@ index.json           the app index: `tiffin index add https://raw.githubusercont
 ```sh
 cargo tiffin setup                       # once
 cargo tiffin build                       # target/tiffin/*.tfn, signed with your developer key
-cargo test -p tiffin-otp -p tiffin-age-api -p tiffin-ctap  # host tests
+cargo test -p tiffin-otp -p tiffin-age-api -p tiffin-ctap -p tiffin-passwords-core -p tiffin-fair  # host tests
 ```
 
 A build with your own key makes your own apps (other identities, other keys), not Tiffin's.
