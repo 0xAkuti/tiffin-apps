@@ -1,0 +1,41 @@
+[package]
+name = "tiffin-blackjack"
+version = "1.0.0"
+description = "Blackjack against the Dabao, which deals from a deck it signs before the first card and shows after"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-fair = { path = "../../libs/tiffin-fair" }
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.blackjack"
+title = "Blackjack"
+developer = "akuti"
+about = "Play blackjack against the Dabao. It locks in the deck before dealing, so you can check it never cheats."
+permissions = ["keys", "usb-frames", "storage"]
+ram = "80K"
+
+# the computer side: the game is in the Tiffin web app; `tiffin blackjack chips` shows the chips
+[package.metadata.tiffin.cli]
+name = "blackjack"
+about = "blackjack against the Dabao (play it in the Tiffin web app)"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the blackjack app refused the request"
+2 = "a hand is being played"
+3 = "no hand is being played"
+4 = "not enough chips"
+5 = "the device's storage failed (is it set up? tiffin setup)"
+6 = "the key service didn't answer (is the device set up? tiffin setup)"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "chips"
+label = "Chips"
+help = "your chips and how many hands were dealt"
+request = [{ u8 = 2 }]
+reply = { one = [{ u32 = "chips" }, { u32 = "hands" }], show = "{chips} chips after {hands} hands" }

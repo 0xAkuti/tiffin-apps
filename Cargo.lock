@@ -897,6 +897,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-blackjack"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-fair",
+]
+
+[[package]]
 name = "tiffin-ctap"
 version = "0.1.0"
 dependencies = [
@@ -907,6 +916,15 @@ dependencies = [
  "p256",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "tiffin-dice"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-fair",
 ]
 
 [[package]]
@@ -923,6 +941,14 @@ dependencies = [
  "tiffin-ledger-eth",
  "xous",
  "zeroize",
+]
+
+[[package]]
+name = "tiffin-fair"
+version = "0.1.0"
+dependencies = [
+ "p256",
+ "sha2",
 ]
 
 [[package]]
@@ -998,6 +1024,23 @@ dependencies = [
  "hmac",
  "sha1",
  "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "tiffin-passwords"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-passwords-core",
+ "zeroize",
+]
+
+[[package]]
+name = "tiffin-passwords-core"
+version = "0.1.0"
+dependencies = [
  "zeroize",
 ]
 

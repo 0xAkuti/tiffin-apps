@@ -1,0 +1,48 @@
+[package]
+name = "tiffin-dice"
+version = "1.0.0"
+description = "Dice from the device's random number generator, each roll signed so nobody can fake one"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-fair = { path = "../../libs/tiffin-fair" }
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.dice"
+title = "Dice"
+developer = "akuti"
+about = "Fair dice for game night. The Dabao rolls and signs every roll, so nobody can fake one."
+permissions = ["keys", "usb-frames"]
+ram = "80K"
+
+# the computer side: `tiffin dice roll [COUNT] [SIDES]` (Tiffin docs/app-commands.md)
+[package.metadata.tiffin.cli]
+name = "dice"
+about = "dice rolled by the Dabao"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the dice app refused the request"
+2 = "the key service didn't answer (is the device set up? tiffin setup)"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "roll"
+label = "Roll"
+help = "roll COUNT dice (1-10) with SIDES sides (2-100)"
+args = [
+    { name = "count", type = "int", default = 1, min = 1, max = 10, label = "Dice" },
+    { name = "sides", type = "int", default = 6, min = 2, max = 100, label = "Sides" },
+]
+request = [{ u8 = 3 }, { u8 = "count" }, { u8 = "sides" }]
+reply = { one = [{ text = "roll" }], show = "{roll}" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "key"
+label = "Public key"
+help = "the key that signs the rolls"
+request = [{ u8 = 1 }]
+reply = { one = [{ bytes = "key" }], show = "{key}" }
