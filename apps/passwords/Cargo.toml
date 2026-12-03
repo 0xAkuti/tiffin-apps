@@ -49,7 +49,7 @@ label = "New login"
 help = "add a login with a new password the Dabao makes, and show it"
 args = [
     { name = "name", type = "text", min = 1, max = 24, label = "Name", placeholder = "e.g. GitHub" },
-    { name = "user", type = "text", default = "", max = 40, label = "Username" },
+    { name = "user", type = "text", default = "", min = 0, max = 40, label = "Username" },
     { name = "length", type = "int", option = true, default = 20, min = 8, max = 64, label = "Length" },
     { name = "chars", type = "choice", option = true, default = "all", choices = { all = 15, "letters-digits" = 7, letters = 3, digits = 4 }, label = "Characters" },
 ]
@@ -62,7 +62,7 @@ label = "Save login"
 help = "keep a login with a password you already have (asked for if left out)"
 args = [
     { name = "name", type = "text", min = 1, max = 24, label = "Name", placeholder = "e.g. GitHub" },
-    { name = "user", type = "text", default = "", max = 40, label = "Username" },
+    { name = "user", type = "text", default = "", min = 0, max = 40, label = "Username" },
     { name = "password", type = "text", min = 1, max = 64, secret = true, label = "Password" },
 ]
 request = [{ u8 = 2 }, { str8 = "name" }, { str8 = "user" }, { u8 = 0 }, { u8 = 0 }, { bytes = "password" }]
