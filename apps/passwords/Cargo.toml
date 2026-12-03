@@ -1,0 +1,98 @@
+[package]
+name = "tiffin-passwords"
+version = "1.0.0"
+description = "Passwords kept on the device, made by its random number generator; each one shown after a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-passwords-core = { path = "../../libs/tiffin-passwords-core" }
+log.workspace = true
+zeroize.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.passwords"
+title = "Passwords"
+developer = "akuti"
+about = "Your logins, kept on the Dabao. It makes strong passwords and shows one after a touch."
+permissions = ["keys", "usb-frames", "user-presence", "storage"]
+ram = "96K"
+
+# the computer side: `tiffin pass list|add|save|show|remove|gen` (Tiffin docs/app-commands.md)
+[package.metadata.tiffin.cli]
+name = "pass"
+about = "passwords kept on the Dabao; each one is shown after a touch"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the passwords app refused the request"
+2 = "a login with this name exists; remove it first"
+3 = "no such login (tiffin pass list)"
+4 = "the device has no room for more logins"
+5 = "nobody touched the device"
+6 = "the device's storage failed (is it set up? tiffin setup)"
+7 = "refused on the Dabao"
+8 = "the Dabao is waiting for another touch"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "list"
+label = "Logins"
+help = "the logins on the device"
+request = [{ u8 = 1 }]
+reply = { each = [{ str8 = "name" }, { str8 = "user" }], show = "{name:24} {user}", empty = "no logins on the device (tiffin pass add)" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "add"
+label = "New login"
+help = "add a login with a new password the Dabao makes, and show it"
+args = [
+    { name = "name", type = "text", min = 1, max = 24, label = "Name", placeholder = "e.g. GitHub" },
+    { name = "user", type = "text", default = "", max = 40, label = "Username" },
+    { name = "length", type = "int", option = true, default = 20, min = 8, max = 64, label = "Length" },
+    { name = "chars", type = "choice", option = true, default = "all", choices = { all = 15, "letters-digits" = 7, letters = 3, digits = 4 }, label = "Characters" },
+]
+request = [{ u8 = 2 }, { str8 = "name" }, { str8 = "user" }, { u8 = "length" }, { u8 = "chars" }]
+reply = { one = [{ str8 = "password" }], show = "{password}" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "save"
+label = "Save login"
+help = "keep a login with a password you already have (asked for if left out)"
+args = [
+    { name = "name", type = "text", min = 1, max = 24, label = "Name", placeholder = "e.g. GitHub" },
+    { name = "user", type = "text", default = "", max = 40, label = "Username" },
+    { name = "password", type = "text", min = 1, max = 64, secret = true, label = "Password" },
+]
+request = [{ u8 = 2 }, { str8 = "name" }, { str8 = "user" }, { u8 = 0 }, { u8 = 0 }, { bytes = "password" }]
+done = "saved {name} on the device"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "show"
+label = "Show password"
+help = "a login's password (touch the device when asked)"
+touch = true
+args = [{ name = "name", type = "text", min = 1, max = 24 }]
+request = [{ u8 = 3 }, { str8 = "name" }]
+reply = { one = [{ str8 = "user" }, { str8 = "password" }], show = "{password}" }
+
+[[package.metadata.tiffin.cli.commands]]
+name = "remove"
+label = "Remove"
+help = "remove a login (touch the device when asked)"
+touch = true
+args = [{ name = "name", type = "text", min = 1, max = 24 }]
+request = [{ u8 = 4 }, { str8 = "name" }]
+done = "removed {name}"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "gen"
+label = "Make a password"
+help = "a new password from the Dabao's random number generator, not kept"
+args = [
+    { name = "length", type = "int", default = 20, min = 8, max = 64, label = "Length" },
+    { name = "chars", type = "choice", option = true, default = "all", choices = { all = 15, "letters-digits" = 7, letters = 3, digits = 4 }, label = "Characters" },
+]
+request = [{ u8 = 5 }, { u8 = "length" }, { u8 = "chars" }]
+reply = { one = [{ str8 = "password" }], show = "{password}" }
