@@ -4,7 +4,8 @@
 //! - the Ledger-compatible HID interface (`ledger-hid`), present in firmware built with
 //!   usb-bao1x `ledger-compat`: MetaMask, Rabby, Ambire and `cast --ledger` find it as a Ledger;
 //! - USB router frames (`usb-frames`, app id `io.github.0xakuti.tiffin.eth`): one APDU per frame,
-//!   the response and status word back, for tests and tools on any firmware.
+//!   the response and status word back, for tests and tools on any firmware; and Tiffin's own
+//!   requests (`tiffin_request`: the accounts list for `tiffin eth accounts` and the web app).
 //!
 //! Keys: the branch `m/44'/60'` of the device's BIP39 seed, which the key service gives this app
 //! (`wallet-eth`); BIP 32 below it along the path the wallet asks for. So the accounts are the
@@ -105,5 +106,8 @@ fn main() -> ! {
         .map_err(|e| log::warn!("no thread for the Ledger interface: {:?}", e))
         .ok();
     let mut eth = EthApp::new();
-    app.serve(move |app, apdu| eth.handle(apdu, &mut DeviceSide(app)))
+    // frames: Tiffin's own requests (the accounts list), else Ledger's APDUs
+    app.serve(move |app, req| {
+        tiffin_ledger_eth::app::tiffin_request(req, &mut DeviceSide(app)).unwrap_or_else(|| eth.handle(req, &mut DeviceSide(app)))
+    })
 }

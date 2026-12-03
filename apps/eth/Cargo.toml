@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-eth"
-version = "2.1.1"
+version = "2.2.0"
 description = "The Ethereum accounts of the recovery phrase, which wallets use as a Ledger; every signature needs a touch"
 edition.workspace = true
 license.workspace = true
@@ -21,3 +21,35 @@ developer = "akuti"
 about = "Your recovery phrase's Ethereum accounts, the same as in other wallets: MetaMask, Rabby and Foundry use the Dabao as a Ledger; sign with a touch."
 permissions = ["usb-frames", "user-presence", "ledger-hid", "wallet-eth"]
 ram = "136K"
+
+# the computer side: `tiffin eth accounts` (Tiffin docs/app-commands.md); wallets use the Ledger interface
+[package.metadata.tiffin.cli]
+name = "eth"
+about = "the Ethereum accounts of your recovery phrase; wallets use the Dabao as a Ledger"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the Ethereum app refused the request"
+3 = "the Dabao has no keys yet (tiffin setup)"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "accounts"
+label = "Accounts"
+help = "the addresses of your accounts; --path ledger (Ledger Live, m/44'/60'/N'/0/0) or standard (MetaMask, m/44'/60'/0'/0/N)"
+args = [
+    { name = "path", type = "choice", option = true, default = "ledger", choices = { ledger = 1, standard = 2 }, label = "Path" },
+    { name = "first", type = "int", option = true, default = 0, min = 0, max = 2147483638, label = "First account" },
+    { name = "count", type = "int", option = true, default = 5, min = 1, max = 10, label = "How many" },
+]
+request = [{ u8 = 1 }, { u8 = "path" }, { u32 = "first" }, { u8 = "count" }]
+reply = { each = [{ u32 = "number" }, { str8 = "path" }, { str8 = "address" }], show = "{number:>3}  {address}  {path}", empty = "no accounts" }
+
+# what the tiffin TUI shows: the accounts as rows (Ledger Live's path)
+[package.metadata.tiffin.screen]
+list = "accounts"
+key = "address"
+columns = [
+    { field = "number", label = "#" },
+    { field = "address", label = "Address" },
+    { field = "path", label = "Path" },
+]
+empty = "No accounts: set up the Dabao's keys first."
