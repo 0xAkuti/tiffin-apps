@@ -1,0 +1,22 @@
+[package]
+name = "tiffin-nostr"
+version = "1.0.0"
+description = "The Nostr key of the recovery phrase (NIP-06); signs events and encrypts messages (NIP-44) with a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-nostr-core = { path = "../../libs/tiffin-nostr-core" }
+log.workspace = true
+zeroize.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.nostr"
+title = "Nostr"
+developer = "akuti"
+about = "Your recovery phrase's Nostr key, the same as in other Nostr apps. Clients ask the Dabao to sign and encrypt; each needs a touch."
+permissions = ["usb-frames", "user-presence", "wallet-nostr"]
+ram = "128K"
