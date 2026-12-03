@@ -24,7 +24,7 @@ jobs:
         run: cargo tiffin build --locked
       - name: The index names the developer that signed these packages
         run: |
-          cargo tiffin index --name "Tiffin apps" --source "github:$GITHUB_REPOSITORY" --developer-name akuti target/tiffin/*.tfn > "$RUNNER_TEMP/index.json"
+          cargo tiffin index --name "Tiffin apps" --source "github:$GITHUB_REPOSITORY" --developer-name akuti --developer-url https://github.com/0xAkuti target/tiffin/*.tfn > "$RUNNER_TEMP/index.json"
           diff <(jq -S . index.json) <(jq -S . "$RUNNER_TEMP/index.json")
       - name: Publish
         env:
