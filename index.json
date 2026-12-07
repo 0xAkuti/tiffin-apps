@@ -73,6 +73,18 @@
       "title": "Ethereum"
     },
     {
+      "app_id": "io.github.0xakuti.tiffin.ethpq",
+      "description": "A post-quantum key for an Ethereum smart account: leanSPHINCS signatures (EIP-8141), each with a touch",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "developer_name": "akuti",
+      "developer_url": "https://github.com/0xAkuti",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "ethpq",
+      "package": "tiffin-ethpq",
+      "source": "github:0xAkuti/tiffin-apps",
+      "title": "Ethereum PQ"
+    },
+    {
       "app_id": "io.github.0xakuti.tiffin.nostr",
       "description": "The Nostr key of the recovery phrase (NIP-06); signs events and encrypts messages (NIP-44) with a touch",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
