@@ -12,8 +12,80 @@ const RC: [u64; 24] = [
 pub const RATE: usize = 17;
 pub const LAST: u64 = 0x80 << 56;
 
-pub fn f1600(a: &mut [u64; 25]) {
-    for rc in RC {
+/// Keccak-f[1600].
+#[cfg(not(target_arch = "riscv32"))]
+pub fn f1600(a: &mut [u64; 25]) { rounds(a, &RC) }
+
+/// Keccak-f[1600], the first two lanes of its result only.
+#[cfg(not(target_arch = "riscv32"))]
+#[inline(always)]
+pub fn f1600_16(a: &mut [u64; 25]) -> [u64; 2] {
+    rounds(a, &RC[..23]);
+    last_round_16(a)
+}
+
+#[cfg(target_arch = "riscv32")]
+mod rv32 {
+    use core::mem::MaybeUninit;
+
+    core::arch::global_asm!(include_str!("../asm/keccak_rv32.S"));
+
+    unsafe extern "C" {
+        fn tiffin_keccak_rv32(state: *mut u64, buffer: *mut u64, first: *const u64, end: *const u64);
+    }
+
+    /// The lanes the assembly keeps complemented.
+    #[inline(always)]
+    fn flip(a: &mut [u64; 25]) {
+        for i in [1, 2, 8, 12, 17, 20] {
+            a[i] = !a[i];
+        }
+    }
+
+    /// Keccak-f[1600].
+    pub fn f1600(a: &mut [u64; 25]) {
+        let mut b = MaybeUninit::<[u64; 25]>::uninit();
+        flip(a);
+        let rc = super::RC.as_ptr_range();
+        // safety: both are 25 lanes; 24 rounds end in `a`
+        unsafe { tiffin_keccak_rv32(a.as_mut_ptr(), b.as_mut_ptr().cast(), rc.start, rc.end) };
+        flip(a);
+    }
+
+    /// Keccak-f[1600], the first two lanes of its result only.
+    #[inline(always)]
+    pub fn f1600_16(a: &mut [u64; 25]) -> [u64; 2] {
+        let mut b = MaybeUninit::<[u64; 25]>::uninit();
+        flip(a);
+        let rc = super::RC[..23].as_ptr_range();
+        // safety: both are 25 lanes; every round writes a whole buffer, and 23 rounds end in `b`
+        let b = unsafe {
+            tiffin_keccak_rv32(a.as_mut_ptr(), b.as_mut_ptr().cast(), rc.start, rc.end);
+            b.assume_init_mut()
+        };
+        flip(b);
+        super::last_round_16(b)
+    }
+}
+
+#[cfg(target_arch = "riscv32")]
+pub use rv32::{f1600, f1600_16};
+
+/// The last round's first two lanes.
+#[inline(always)]
+fn last_round_16(a: &[u64; 25]) -> [u64; 2] {
+    let c = |x: usize| a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20];
+    let (c0, c1, c2, c3, c4) = (c(0), c(1), c(2), c(3), c(4));
+    let b0 = a[0] ^ c4 ^ c1.rotate_left(1);
+    let b1 = (a[6] ^ c0 ^ c2.rotate_left(1)).rotate_left(44);
+    let b2 = (a[12] ^ c1 ^ c3.rotate_left(1)).rotate_left(43);
+    let b3 = (a[18] ^ c2 ^ c4.rotate_left(1)).rotate_left(21);
+    [b0 ^ (!b1 & b2) ^ RC[23], b1 ^ (!b2 & b3)]
+}
+
+#[cfg(not(target_arch = "riscv32"))]
+fn rounds(a: &mut [u64; 25], rc: &[u64]) {
+    for &rc in rc {
         // theta
         let c0 = a[0] ^ a[5] ^ a[10] ^ a[15] ^ a[20];
         let c1 = a[1] ^ a[6] ^ a[11] ^ a[16] ^ a[21];
@@ -104,6 +176,14 @@ pub fn keccak256(parts: &[&[u8]]) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_short_one_is_the_start_of_the_whole() {
+        let mut a: [u64; 25] = core::array::from_fn(|i| (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let short = super::f1600_16(&mut a.clone());
+        super::f1600(&mut a);
+        assert_eq!(short, a[..2]);
+    }
+
     #[test]
     fn same_as_sha3_crate() {
         use sha3::Digest;

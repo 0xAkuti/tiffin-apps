@@ -14,7 +14,7 @@
 
 pub mod keccak;
 
-use keccak::{LAST, RATE, f1600, keccak256};
+use keccak::{LAST, RATE, f1600, f1600_16, keccak256};
 use zeroize::Zeroize;
 
 pub const SEED_LEN: usize = 32;
@@ -108,8 +108,7 @@ impl Th {
         a[6] = m[0];
         a[7] = m[1];
         a[8] = 1;
-        f1600(&mut a);
-        [a[0], a[1]]
+        f1600_16(&mut a)
     }
 
     /// Two nodes.
@@ -121,8 +120,7 @@ impl Th {
         a[8] = r[0];
         a[9] = r[1];
         a[10] = 1;
-        f1600(&mut a);
-        [a[0], a[1]]
+        f1600_16(&mut a)
     }
 
     /// A node and a counter (big-endian).
@@ -132,8 +130,7 @@ impl Th {
         a[6] = m[0];
         a[7] = m[1];
         a[8] = counter.swap_bytes() as u64 | 1 << 32;
-        f1600(&mut a);
-        [a[0], a[1]]
+        f1600_16(&mut a)
     }
 
     /// Many nodes.
@@ -151,8 +148,7 @@ impl Th {
         }
         a[at] ^= 1;
         a[RATE - 1] ^= LAST;
-        f1600(&mut a);
-        [a[0], a[1]]
+        f1600_16(&mut a)
     }
 }
 
