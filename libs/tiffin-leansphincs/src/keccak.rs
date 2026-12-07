@@ -17,13 +17,17 @@ pub const BATCH: usize = 64;
 pub trait Keccak {
     /// Room for [`BATCH`] states.
     fn states(&mut self) -> &mut [State];
-    /// Keccak-f on the first `n` states. Only the first two lanes of each result are used.
-    fn permute(&mut self, n: usize);
+    /// Keccak-f on the first `n` states. Only the first `lanes` lanes of each result are used.
+    fn permute(&mut self, n: usize, lanes: usize);
 }
 
-/// Keccak-f on each state by the CPU; only the first two lanes of each result are set.
-pub fn permute(states: &mut [State]) {
+/// Keccak-f on each state by the CPU; only the first `lanes` lanes of each result are set.
+pub fn permute(states: &mut [State], lanes: usize) {
     for s in states {
+        if lanes > 2 {
+            f1600(s);
+            continue;
+        }
         let [a, b] = f1600_16(s);
         s[0] = a;
         s[1] = b;
@@ -44,7 +48,7 @@ impl Default for Soft {
 impl Keccak for Soft {
     fn states(&mut self) -> &mut [State] { &mut self.0 }
 
-    fn permute(&mut self, n: usize) { permute(&mut self.0[..n]) }
+    fn permute(&mut self, n: usize, lanes: usize) { permute(&mut self.0[..n], lanes) }
 }
 
 /// Rate of Keccak-256 in lanes (136 bytes).

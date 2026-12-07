@@ -10,11 +10,16 @@
 //! never changes, so the key keeps its 64 nodes at height 4 ([`TOP_CACHE_LEN`] bytes); a
 //! signature then needs about 250,000 Keccak permutations instead of 525,000. Nearly all of them
 //! are done [`BATCH`] at a time, so that hardware can ([`keccak::Keccak`]).
+//!
+//! [`SecretKey`] is the reference: EthLib's keys and signatures, byte for byte. [`FastKey`] makes
+//! signatures every verifier takes with a third of the work, for fewer of them ([`FAST_LIMIT`]).
 
 #![cfg_attr(not(test), no_std)]
 
+mod fast;
 pub mod keccak;
 
+pub use fast::{FAST_CACHE_LEN, FAST_KEYGEN_WORK, FAST_LIMIT, FAST_SIGN_WORK, FastKey};
 use keccak::{Keccak, LAST, RATE, State, f1600, f1600_16, keccak256};
 pub use keccak::{BATCH, Soft};
 use zeroize::Zeroize;
@@ -161,16 +166,28 @@ impl Th {
 #[inline(always)]
 fn hash(mut a: State) -> Node { f1600_16(&mut a) }
 
-/// The hashes of `n` states (at most [`BATCH`]).
+/// Permutes `n` states (at most [`BATCH`]) and hands on the results, whose first `lanes` lanes are set.
 #[inline(always)]
-fn hashes(k: &mut dyn Keccak, n: usize, state: impl Fn(usize) -> State, mut out: impl FnMut(usize, Node)) {
+fn permutations(
+    k: &mut dyn Keccak,
+    n: usize,
+    lanes: usize,
+    state: impl Fn(usize) -> State,
+    mut out: impl FnMut(usize, &State),
+) {
     for (i, s) in k.states()[..n].iter_mut().enumerate() {
         *s = state(i);
     }
-    k.permute(n);
+    k.permute(n, lanes);
     for (i, s) in k.states()[..n].iter().enumerate() {
-        out(i, [s[0], s[1]]);
+        out(i, s);
     }
+}
+
+/// The hashes of `n` states (at most [`BATCH`]).
+#[inline(always)]
+fn hashes(k: &mut dyn Keccak, n: usize, state: impl Fn(usize) -> State, mut out: impl FnMut(usize, Node)) {
+    permutations(k, n, 2, state, |i, s| out(i, [s[0], s[1]]));
 }
 
 /// Walks a tree of `height` whose first leaf is `first` (a multiple of 2^height): its root, and the
@@ -280,80 +297,98 @@ impl Out<'_> {
             self.put(&bytes(n));
         }
     }
+
+    /// One layer of the hypertree.
+    fn layer(&mut self, counter: u32, chains: &[Node; CHAINS], path: &[Node]) {
+        self.put(&counter.to_be_bytes());
+        self.nodes(chains);
+        self.nodes(path);
+    }
 }
 
-/// A secret key with the cached part of its top tree.
-pub struct SecretKey {
+/// How the many secret values are made from the seed.
+#[derive(Clone, Copy)]
+enum Secrets {
+    /// Each is a hash, as in the reference.
+    One,
+    /// Eight from each hash: its first 128 bytes (the rate is 136).
+    Eight,
+}
+
+impl Secrets {
+    /// About how many permutations `hashes` hashes and `secrets` secret values take.
+    const fn cost(self, hashes: u32, secrets: u32) -> u32 {
+        match self {
+            Secrets::One => hashes + secrets,
+            Secrets::Eight => hashes + secrets / EIGHT as u32,
+        }
+    }
+}
+
+/// Secret values from one hash of [`Secrets::Eight`].
+const EIGHT: usize = 8;
+
+/// The secret part of a key, and what is made from it.
+struct Core {
     seed: [Node; 2],
     prf: [u8; 32],
     pk_seed: Node,
-    pk_root: Node,
-    top: [Node; TOP_NODES],
+    secrets: Secrets,
 }
 
-impl Drop for SecretKey {
+impl Drop for Core {
     fn drop(&mut self) {
         self.seed.zeroize();
         self.prf.zeroize();
     }
 }
 
-impl SecretKey {
-    fn expand(seed: &[u8; SEED_LEN]) -> Self {
+impl Core {
+    fn new(seed: &[u8; SEED_LEN], secrets: Secrets) -> Self {
         let mut s = keccak256(&[TAG, seed, &[0]]);
-        let key = SecretKey {
+        let core = Core {
             seed: [node(&seed[..16]), node(&seed[16..])],
             prf: keccak256(&[TAG, seed, &[1]]),
             pk_seed: node(&s[..16]),
-            pk_root: [0; 2],
-            top: [[0; 2]; TOP_NODES],
+            secrets,
         };
         s.zeroize();
-        key
+        core
     }
 
-    /// Makes the key of `seed`: the whole top tree ([`KEYGEN_WORK`]).
-    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Self> {
-        let mut key = Self::expand(seed);
-        let th = Th(key.pk_seed);
-        for i in 0..TOP_NODES {
-            key.top[i] = key.top_part(&th, i as u32, 0, &mut [], k, progress)?;
+    /// The secret values `first..first + out.len()` (multiples of 8) at address `at(i)`.
+    fn secrets(&self, th: &Th, k: &mut dyn Keccak, first: u32, at: impl Fn(u32) -> Adrs, out: &mut [Node]) {
+        let state = |i: u32| th.two(at(i), self.seed[0], self.seed[1]);
+        match self.secrets {
+            Secrets::One => hashes(k, out.len(), |i| state(first + i as u32), |i, n| out[i] = n),
+            Secrets::Eight => {
+                let from = first / EIGHT as u32;
+                permutations(
+                    k,
+                    out.len() / EIGHT,
+                    2 * EIGHT,
+                    |i| state(from + i as u32),
+                    |i, s| {
+                        for j in 0..EIGHT {
+                            out[i * EIGHT + j] = [s[2 * j], s[2 * j + 1]];
+                        }
+                    },
+                );
+            }
         }
-        key.pk_root = key.top_rest(&th, 0, &mut []);
-        Some(key)
     }
 
-    /// The key of `seed` from its cached top nodes ([`top_cache`](Self::top_cache)), at once. The
-    /// nodes must be this seed's: check the public key.
-    pub fn from_cache(seed: &[u8; SEED_LEN], cache: &[u8; TOP_CACHE_LEN]) -> Self {
-        let mut key = Self::expand(seed);
-        for (n, b) in key.top.iter_mut().zip(cache.chunks_exact(16)) {
-            *n = node(b);
-        }
-        key.pk_root = key.top_rest(&Th(key.pk_seed), 0, &mut []);
-        key
+    /// The randomizer of a message's signature (the reference's).
+    fn randomizer(&self, msg: &[u8; MESSAGE_LEN]) -> [u8; 16] {
+        let h = keccak256(&[&self.prf, &bytes(self.pk_seed), &[0, TAG.len() as u8], TAG, msg]);
+        h[..16].try_into().unwrap()
     }
-
-    /// The nodes to keep for [`from_cache`](Self::from_cache). Not secret.
-    pub fn top_cache(&self) -> [u8; TOP_CACHE_LEN] {
-        let mut out = [0u8; TOP_CACHE_LEN];
-        Out(&mut out).nodes(&self.top);
-        out
-    }
-
-    pub fn public(&self) -> [u8; PUBLIC_LEN] {
-        let mut out = [0u8; PUBLIC_LEN];
-        Out(&mut out).nodes(&[self.pk_seed, self.pk_root]);
-        out
-    }
-
-    fn prf(&self, th: &Th, adrs: Adrs) -> State { th.two(adrs, self.seed[0], self.seed[1]) }
 
     /// The public leaf of a one-time key; with `sign`, also the chain values at those digits.
     fn leaf(&self, th: &Th, ots: Ots, k: &mut dyn Keccak, mut sign: Option<(&[u8; CHAINS], &mut [Node; CHAINS])>) -> Node {
         let (prf, hash) = (ots.adrs(WOTS_PRF), ots.adrs(WOTS_HASH));
         let mut v = [[0u64; 2]; CHAINS];
-        hashes(k, CHAINS, |i| self.prf(th, prf.at(i as u32, 0)), |i, n| v[i] = n);
+        self.secrets(th, k, 0, |i| prf.at(i, 0), &mut v);
         for s in 0..=CHAIN_MAX {
             if let Some((x, y)) = &mut sign {
                 for i in 0..CHAINS {
@@ -368,36 +403,6 @@ impl SecretKey {
             }
         }
         th.many(ots.adrs(WOTS_PK), &v)
-    }
-
-    /// The top tree below cached node `part`: its root, and the first siblings of leaf `open`.
-    fn top_part(&self, th: &Th, part: u32, open: u32, path: &mut [Node], k: &mut dyn Keccak, progress: Progress) -> Option<Node> {
-        let adrs = Adrs::new(2, 0, TREE, 0);
-        tree(
-            CACHE_HEIGHT,
-            part << CACHE_HEIGHT,
-            open,
-            path,
-            |leaf| {
-                let n = self.leaf(th, Ots { layer: 2, tree: 0, leaf }, k, None);
-                progress(LEAF_COST).then_some(n)
-            },
-            |z, j, l, r| hash(th.two(adrs.at(z as u32, j), l, r)),
-        )
-    }
-
-    /// The top tree above the cached nodes: the root, and the siblings of cached node `open`.
-    fn top_rest(&self, th: &Th, open: u32, path: &mut [Node]) -> Node {
-        let adrs = Adrs::new(2, 0, TREE, 0);
-        tree(
-            TOP - CACHE_HEIGHT,
-            0,
-            open,
-            path,
-            |i| Some(self.top[i as usize]),
-            |z, j, l, r| hash(th.two(adrs.at((z + CACHE_HEIGHT) as u32, j), l, r)),
-        )
-        .unwrap_or([0; 2])
     }
 
     /// Opens the FORS trees of hypertree leaf `idx` into `out`: the FORS public key.
@@ -428,7 +433,7 @@ impl SecretKey {
                 |part| {
                     let mut j = part << PART_HEIGHT;
                     let mut v = [[0u64; 2]; BATCH];
-                    hashes(k, BATCH, |i| self.prf(th, prf.at(0, j + i as u32)), |i, n| v[i] = n);
+                    self.secrets(th, k, j, |i| prf.at(0, i), &mut v);
                     if open >> PART_HEIGHT == part {
                         opened = v[(open - j) as usize];
                     }
@@ -447,7 +452,7 @@ impl SecretKey {
                             |i, n| v[i] = n,
                         );
                     }
-                    progress(3 << PART_HEIGHT).then_some(v[0])
+                    progress(self.secrets.cost(2 << PART_HEIGHT, 1 << PART_HEIGHT)).then_some(v[0])
                 },
                 |z, j, l, r| hash(th.two(adrs.at((z + PART_HEIGHT) as u32, j), l, r)),
             )?;
@@ -455,6 +460,108 @@ impl SecretKey {
             out.nodes(&path);
         }
         Some(th.many(ots.adrs(FORS_ROOTS), &roots))
+    }
+}
+
+/// The lowest counter with which one-time key `enc` can sign `m`, and the digits it then has.
+fn counter(th: &Th, enc: Adrs, m: Node, k: &mut dyn Keccak, progress: Progress) -> Option<(u32, [u8; CHAINS])> {
+    let mut first = 0u32;
+    let mut found = None;
+    while found.is_none() {
+        hashes(
+            k,
+            BATCH,
+            |i| th.counted(enc, m, first + i as u32),
+            |i, d| {
+                if found.is_none() && digit_sum(d) == TARGET_SUM {
+                    found = Some((first + i as u32, d));
+                }
+            },
+        );
+        first = first.checked_add(BATCH as u32)?;
+        if !progress(0) {
+            return None;
+        }
+    }
+    let (counter, d) = found?;
+    Some((counter, codeword(d)?))
+}
+
+/// A secret key with the cached part of its top tree.
+pub struct SecretKey {
+    core: Core,
+    pk_root: Node,
+    top: [Node; TOP_NODES],
+}
+
+impl SecretKey {
+    fn expand(seed: &[u8; SEED_LEN]) -> Self {
+        SecretKey { core: Core::new(seed, Secrets::One), pk_root: [0; 2], top: [[0; 2]; TOP_NODES] }
+    }
+
+    /// Makes the key of `seed`: the whole top tree ([`KEYGEN_WORK`]).
+    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Self> {
+        let mut key = Self::expand(seed);
+        let th = Th(key.core.pk_seed);
+        for i in 0..TOP_NODES {
+            key.top[i] = key.top_part(&th, i as u32, 0, &mut [], k, progress)?;
+        }
+        key.pk_root = key.top_rest(&th, 0, &mut []);
+        Some(key)
+    }
+
+    /// The key of `seed` from its cached top nodes ([`top_cache`](Self::top_cache)), at once. The
+    /// nodes must be this seed's: check the public key.
+    pub fn from_cache(seed: &[u8; SEED_LEN], cache: &[u8; TOP_CACHE_LEN]) -> Self {
+        let mut key = Self::expand(seed);
+        for (n, b) in key.top.iter_mut().zip(cache.chunks_exact(16)) {
+            *n = node(b);
+        }
+        key.pk_root = key.top_rest(&Th(key.core.pk_seed), 0, &mut []);
+        key
+    }
+
+    /// The nodes to keep for [`from_cache`](Self::from_cache). Not secret.
+    pub fn top_cache(&self) -> [u8; TOP_CACHE_LEN] {
+        let mut out = [0u8; TOP_CACHE_LEN];
+        Out(&mut out).nodes(&self.top);
+        out
+    }
+
+    pub fn public(&self) -> [u8; PUBLIC_LEN] {
+        let mut out = [0u8; PUBLIC_LEN];
+        Out(&mut out).nodes(&[self.core.pk_seed, self.pk_root]);
+        out
+    }
+
+    /// The top tree below cached node `part`: its root, and the first siblings of leaf `open`.
+    fn top_part(&self, th: &Th, part: u32, open: u32, path: &mut [Node], k: &mut dyn Keccak, progress: Progress) -> Option<Node> {
+        let adrs = Adrs::new(2, 0, TREE, 0);
+        tree(
+            CACHE_HEIGHT,
+            part << CACHE_HEIGHT,
+            open,
+            path,
+            |leaf| {
+                let n = self.core.leaf(th, Ots { layer: 2, tree: 0, leaf }, k, None);
+                progress(LEAF_COST).then_some(n)
+            },
+            |z, j, l, r| hash(th.two(adrs.at(z as u32, j), l, r)),
+        )
+    }
+
+    /// The top tree above the cached nodes: the root, and the siblings of cached node `open`.
+    fn top_rest(&self, th: &Th, open: u32, path: &mut [Node]) -> Node {
+        let adrs = Adrs::new(2, 0, TREE, 0);
+        tree(
+            TOP - CACHE_HEIGHT,
+            0,
+            open,
+            path,
+            |i| Some(self.top[i as usize]),
+            |z, j, l, r| hash(th.two(adrs.at((z + CACHE_HEIGHT) as u32, j), l, r)),
+        )
+        .unwrap_or([0; 2])
     }
 
     /// Signs `msg` ([`SIGN_WORK`]). `None` if `progress` stopped it, or the key's cached nodes
@@ -466,38 +573,16 @@ impl SecretKey {
         k: &mut dyn Keccak,
         progress: Progress,
     ) -> Option<()> {
-        let th = Th(self.pk_seed);
+        let th = Th(self.core.pk_seed);
         let public = self.public();
-        let h = keccak256(&[&self.prf, &public[..16], &[0, TAG.len() as u8], TAG, msg]);
-        let r: [u8; 16] = h[..16].try_into().unwrap();
+        let r = self.core.randomizer(msg);
         let (idx, leaves) = digest(&r, &public, msg);
         let mut out = Out(sig);
         out.put(&r);
-        let mut m = self.fors(&th, idx, &leaves, &mut out, k, progress)?;
+        let mut m = self.core.fors(&th, idx, &leaves, &mut out, k, progress)?;
         for layer in 0..3 {
             let ots = Ots::above(layer, idx);
-            // the counter that makes the digits add up
-            let enc = ots.adrs(WOTS_ENC);
-            let mut first = 0u32;
-            let mut found = None;
-            while found.is_none() {
-                hashes(
-                    k,
-                    BATCH,
-                    |i| th.counted(enc, m, first + i as u32),
-                    |i, d| {
-                        if found.is_none() && digit_sum(d) == TARGET_SUM {
-                            found = Some((first + i as u32, d));
-                        }
-                    },
-                );
-                first = first.checked_add(BATCH as u32)?;
-                if !progress(0) {
-                    return None;
-                }
-            }
-            let (counter, d) = found?;
-            let x = codeword(d)?;
+            let (counter, x) = counter(&th, ots.adrs(WOTS_ENC), m, k, progress)?;
             let mut y = [[0u64; 2]; CHAINS];
             let mut path = [[0u64; 2]; TOP];
             if layer < 2 {
@@ -509,7 +594,7 @@ impl SecretKey {
                     &mut path,
                     |leaf| {
                         let this = Ots { leaf, ..ots };
-                        let n = self.leaf(&th, this, k, (leaf == ots.leaf).then_some((&x, &mut y)));
+                        let n = self.core.leaf(&th, this, k, (leaf == ots.leaf).then_some((&x, &mut y)));
                         progress(LEAF_COST).then_some(n)
                     },
                     |z, j, l, r| hash(th.two(node_adrs.at(z as u32, j), l, r)),
@@ -521,11 +606,9 @@ impl SecretKey {
                     return None;
                 }
                 self.top_rest(&th, part, high);
-                self.leaf(&th, ots, k, Some((&x, &mut y)));
+                self.core.leaf(&th, ots, k, Some((&x, &mut y)));
             }
-            out.put(&counter.to_be_bytes());
-            out.nodes(&y);
-            out.nodes(&path[..LAYER_HEIGHT[layer]]);
+            out.layer(counter, &y, &path[..LAYER_HEIGHT[layer]]);
         }
         Some(())
     }
