@@ -944,6 +944,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-ethpq"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-leansphincs",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-fair"
 version = "0.1.0"
 dependencies = [
