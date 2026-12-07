@@ -9,6 +9,7 @@
 //! A signature is about 250,000 Keccak permutations: seconds of work. A worker thread does it,
 //! starting when the request comes, while the owner is asked for a touch; the computer polls and
 //! reads the signature in parts. Without a touch the work is dropped and nothing is handed out.
+//! The hashing is done a batch at a time by the device's Keccak service, where the firmware has one.
 //! Making the key takes as long, once: the worker does it when the app first starts and keeps the
 //! (public) top of the key's tree in the app's data.
 //!
@@ -87,6 +88,20 @@ static JOB: AtomicU32 = AtomicU32::new(0);
 
 fn state() -> MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
 
+/// The device's Keccak service; without it, this app's share of the CPU.
+struct Chip(tiffin_app::Keccak);
+
+impl keccak::Keccak for Chip {
+    fn states(&mut self) -> &mut [keccak::State] { self.0.states() }
+
+    fn permute(&mut self, n: usize) {
+        // a few aren't worth the call
+        if n < 8 || !self.0.permute(n, 2) {
+            keccak::permute(&mut self.0.states()[..n]);
+        }
+    }
+}
+
 fn seed(app: &App) -> Option<Zeroizing<[u8; SEED_LEN]>> {
     let shared = app
         .x25519_agree(PURPOSE, &SEED_POINT)
@@ -107,11 +122,11 @@ fn cached(app: &App, seed: &[u8; SEED_LEN]) -> Option<SecretKey> {
     Some(SecretKey::from_cache(seed, &cache))
 }
 
-fn make_key(app: &App, seed: &[u8; SEED_LEN]) -> Option<SecretKey> {
+fn make_key(app: &App, seed: &[u8; SEED_LEN], chip: &mut Chip) -> Option<SecretKey> {
     DONE.store(0, Ordering::Relaxed);
     state().stage = MAKING_KEY;
     let start = Instant::now();
-    let key = SecretKey::generate(seed, &mut |n| {
+    let key = SecretKey::generate(seed, chip, &mut |n| {
         DONE.fetch_add(n, Ordering::Relaxed);
         true
     })?;
@@ -128,7 +143,9 @@ fn make_key(app: &App, seed: &[u8; SEED_LEN]) -> Option<SecretKey> {
 
 fn worker(app: &'static App, jobs: Receiver<(u32, [u8; 32])>) {
     let Some(seed) = seed(app) else { return };
-    let Some(mut key) = cached(app, &seed).or_else(|| make_key(app, &seed)) else { return };
+    let Ok(chip) = tiffin_app::Keccak::new(keccak::BATCH) else { return log::error!("not enough RAM") };
+    let mut chip = Chip(chip);
+    let Some(mut key) = cached(app, &seed).or_else(|| make_key(app, &seed, &mut chip)) else { return };
     {
         let mut s = state();
         s.public = key.public();
@@ -138,7 +155,7 @@ fn worker(app: &'static App, jobs: Receiver<(u32, [u8; 32])>) {
         let start = Instant::now();
         let mut sig = Box::new([0u8; SIG_LEN]);
         let wanted = || JOB.load(Ordering::Relaxed) == id;
-        let done = key.sign(&msg, &mut sig, &mut |n| {
+        let done = key.sign(&msg, &mut sig, &mut chip, &mut |n| {
             DONE.fetch_add(n, Ordering::Relaxed);
             wanted()
         });
@@ -149,7 +166,7 @@ fn worker(app: &'static App, jobs: Receiver<(u32, [u8; 32])>) {
         if !good {
             // the cached tree isn't this key's: make it again
             log::error!("the signature doesn't check out, making the key again");
-            if let Some(k) = make_key(app, &seed) {
+            if let Some(k) = make_key(app, &seed, &mut chip) {
                 key = k;
             }
         }

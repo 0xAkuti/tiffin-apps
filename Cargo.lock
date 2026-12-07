@@ -885,7 +885,7 @@ dependencies = [
 [[package]]
 name = "tiffin-app"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#755ed4c1c002765686ea99132f5b55308cb6d88f"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#b9a0c1c34ed2e311e1091d2f6a52c3c2ac0f3555"
 dependencies = [
  "log",
  "tiffin-dlmalloc",
@@ -930,7 +930,7 @@ dependencies = [
 [[package]]
 name = "tiffin-dlmalloc"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#755ed4c1c002765686ea99132f5b55308cb6d88f"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#b9a0c1c34ed2e311e1091d2f6a52c3c2ac0f3555"
 
 [[package]]
 name = "tiffin-eth"
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-ethpq"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -1003,7 +1003,7 @@ dependencies = [
 [[package]]
 name = "tiffin-manifest"
 version = "0.1.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#755ed4c1c002765686ea99132f5b55308cb6d88f"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#b9a0c1c34ed2e311e1091d2f6a52c3c2ac0f3555"
 dependencies = [
  "digest",
 ]
