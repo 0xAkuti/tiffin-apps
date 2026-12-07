@@ -972,6 +972,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-leansphincs"
+version = "0.1.0"
+dependencies = [
+ "sha3",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-ledger-eth"
 version = "0.1.0"
 dependencies = [
