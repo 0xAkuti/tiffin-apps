@@ -19,4 +19,4 @@ title = "Ethereum PQ"
 developer = "akuti"
 about = "A post-quantum key for an Ethereum account. It signs with hashes only (leanSPHINCS), with a touch each time. For test networks."
 permissions = ["keys", "storage", "usb-frames", "user-presence"]
-ram = "144K"
+ram = "176K"
