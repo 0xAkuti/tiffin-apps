@@ -2,7 +2,7 @@
 
 use tiffin_leansphincs::{FAST_CACHE_LEN, FastKey, SIG_LEN, SecretKey, Soft, verify};
 
-fn make(seed: &[u8; 32]) -> FastKey { FastKey::generate(seed, &mut Soft::new(), &mut |_| true).unwrap() }
+fn make(seed: &[u8; 32]) -> Box<FastKey> { FastKey::generate(seed, &mut Soft::new(), &mut |_| true).unwrap() }
 
 fn sign(key: &FastKey, msg: &[u8; 32]) -> Option<[u8; SIG_LEN]> {
     let mut sig = [0; SIG_LEN];

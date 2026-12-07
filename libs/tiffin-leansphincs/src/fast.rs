@@ -18,6 +18,8 @@
 //! The upper layers' one-time keys sign the same nodes every time, and what is made again is checked
 //! against what was kept, so a fault can't make them sign something else.
 
+use alloc::boxed::Box;
+
 use crate::keccak::{Keccak, LAST, RATE};
 use crate::*;
 
@@ -67,10 +69,11 @@ const TOP_KEY: Ots = Ots { layer: 2, tree: 0, leaf: 0 };
 fn middle_key(leaf: u32) -> Ots { Ots { layer: 1, tree: 0, leaf } }
 
 impl FastKey {
-    fn expand(seed: &[u8; SEED_LEN]) -> Self {
+    #[inline(never)]
+    fn expand(seed: &[u8; SEED_LEN]) -> Box<Self> {
         // nothing in common with the reference key of the same seed
         let mut own = keccak256(&[b"tiffin.leansphincs.fast.v1", seed]);
-        let key = FastKey {
+        let key = Box::new(FastKey {
             core: Core::new(&own, Secrets::Eight),
             pk_root: [0; 2],
             top_path: [[0; 2]; TOP],
@@ -78,15 +81,15 @@ impl FastKey {
             middle: [[0; 2]; TREES],
             middle_path: [[0; 2]; LOWER - TREES_HEIGHT],
             bottoms: [Bottom { nodes: [[0; 2]; KEPT], counter: 0 }; TREES],
-        };
+        });
         own.zeroize();
         key
     }
 
     /// Makes the key of `seed` ([`FAST_KEYGEN_WORK`]).
-    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Self> {
+    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Box<Self>> {
         let mut key = Self::expand(seed);
-        let FastKey { core, pk_root, top_path, top_counter, middle, middle_path, bottoms } = &mut key;
+        let FastKey { core, pk_root, top_path, top_counter, middle, middle_path, bottoms } = &mut *key;
         let th = &Th(core.pk_seed);
         let adrs = Adrs::new(2, 0, TREE, 0);
         *pk_root = tree(
@@ -131,7 +134,7 @@ impl FastKey {
 
     /// The key of `seed` from its [`cache`](Self::cache), at once. If the cache isn't this seed's,
     /// [`sign`](Self::sign) refuses or [`verify`] does.
-    pub fn from_cache(seed: &[u8; SEED_LEN], cache: &[u8; FAST_CACHE_LEN]) -> Self {
+    pub fn from_cache(seed: &[u8; SEED_LEN], cache: &[u8; FAST_CACHE_LEN]) -> Box<Self> {
         let mut key = Self::expand(seed);
         let mut rest = &cache[..];
         let mut take = |n: usize| {
@@ -152,9 +155,9 @@ impl FastKey {
     }
 
     /// What to keep for [`from_cache`](Self::from_cache). Not secret.
-    pub fn cache(&self) -> [u8; FAST_CACHE_LEN] {
-        let mut all = [0u8; FAST_CACHE_LEN];
-        let mut out = Out(&mut all);
+    pub fn cache(&self) -> Box<[u8; FAST_CACHE_LEN]> {
+        let mut all = Box::new([0u8; FAST_CACHE_LEN]);
+        let mut out = Out(&mut all[..]);
         out.nodes(&[self.pk_root]);
         out.nodes(&self.top_path);
         out.nodes(&self.middle);
