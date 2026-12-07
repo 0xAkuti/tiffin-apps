@@ -8,13 +8,15 @@
 //!
 //! Made for a small device: trees are walked with a stack instead of held in RAM. The top tree
 //! never changes, so the key keeps its 64 nodes at height 4 ([`TOP_CACHE_LEN`] bytes); a
-//! signature then needs about 250,000 Keccak permutations instead of 525,000.
+//! signature then needs about 250,000 Keccak permutations instead of 525,000. Nearly all of them
+//! are done [`BATCH`] at a time, so that hardware can ([`keccak::Keccak`]).
 
 #![cfg_attr(not(test), no_std)]
 
 pub mod keccak;
 
-use keccak::{LAST, RATE, f1600, f1600_16, keccak256};
+use keccak::{Keccak, LAST, RATE, State, f1600, f1600_16, keccak256};
+pub use keccak::{BATCH, Soft};
 use zeroize::Zeroize;
 
 pub const SEED_LEN: usize = 32;
@@ -25,6 +27,7 @@ pub const SIG_LEN: usize = 16 + FORS_TREES * 16 * (1 + FORS_HEIGHT) + layer_len(
 pub const TOP_CACHE_LEN: usize = TOP_NODES * 16;
 
 const CHAINS: usize = 64;
+const _: () = assert!(BATCH == CHAINS);
 const CHAIN_MAX: u32 = 3;
 const TARGET_SUM: u32 = 128;
 const LOWER: usize = 8;
@@ -35,6 +38,8 @@ const FORS_HEIGHT: usize = 10;
 /// The top tree's nodes at this height are kept.
 const CACHE_HEIGHT: usize = 4;
 const TOP_NODES: usize = 1 << (TOP - CACHE_HEIGHT);
+/// FORS trees are made in parts of this height, with BATCH leaves.
+const PART_HEIGHT: usize = BATCH.trailing_zeros() as usize;
 const TAG: &[u8] = b"leanSPHINCS";
 
 const fn layer_len(height: usize) -> usize { 4 + CHAINS * 16 + height * 16 }
@@ -92,7 +97,7 @@ struct Th(Node);
 
 impl Th {
     #[inline(always)]
-    fn start(&self, adrs: Adrs) -> [u64; 25] {
+    fn start(&self, adrs: Adrs) -> State {
         let mut a = [0u64; 25];
         a[0] = self.0[0];
         a[1] = self.0[1];
@@ -101,36 +106,36 @@ impl Th {
         a
     }
 
-    /// One node.
+    /// The hash of one node, yet to be permuted.
     #[inline(always)]
-    fn one(&self, adrs: Adrs, m: Node) -> Node {
+    fn one(&self, adrs: Adrs, m: Node) -> State {
         let mut a = self.start(adrs);
         a[6] = m[0];
         a[7] = m[1];
         a[8] = 1;
-        f1600_16(&mut a)
+        a
     }
 
-    /// Two nodes.
+    /// The hash of two nodes, yet to be permuted.
     #[inline(always)]
-    fn two(&self, adrs: Adrs, l: Node, r: Node) -> Node {
+    fn two(&self, adrs: Adrs, l: Node, r: Node) -> State {
         let mut a = self.start(adrs);
         a[6] = l[0];
         a[7] = l[1];
         a[8] = r[0];
         a[9] = r[1];
         a[10] = 1;
-        f1600_16(&mut a)
+        a
     }
 
-    /// A node and a counter (big-endian).
+    /// The hash of a node and a counter (big-endian), yet to be permuted.
     #[inline(always)]
-    fn counted(&self, adrs: Adrs, m: Node, counter: u32) -> Node {
+    fn counted(&self, adrs: Adrs, m: Node, counter: u32) -> State {
         let mut a = self.start(adrs);
         a[6] = m[0];
         a[7] = m[1];
         a[8] = counter.swap_bytes() as u64 | 1 << 32;
-        f1600_16(&mut a)
+        a
     }
 
     /// Many nodes.
@@ -149,6 +154,22 @@ impl Th {
         a[at] ^= 1;
         a[RATE - 1] ^= LAST;
         f1600_16(&mut a)
+    }
+}
+
+/// One hash.
+#[inline(always)]
+fn hash(mut a: State) -> Node { f1600_16(&mut a) }
+
+/// The hashes of `n` states (at most [`BATCH`]).
+#[inline(always)]
+fn hashes(k: &mut dyn Keccak, n: usize, state: impl Fn(usize) -> State, mut out: impl FnMut(usize, Node)) {
+    for (i, s) in k.states()[..n].iter_mut().enumerate() {
+        *s = state(i);
+    }
+    k.permute(n);
+    for (i, s) in k.states()[..n].iter().enumerate() {
+        out(i, [s[0], s[1]]);
     }
 }
 
@@ -292,11 +313,11 @@ impl SecretKey {
     }
 
     /// Makes the key of `seed`: the whole top tree ([`KEYGEN_WORK`]).
-    pub fn generate(seed: &[u8; SEED_LEN], progress: Progress) -> Option<Self> {
+    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Self> {
         let mut key = Self::expand(seed);
         let th = Th(key.pk_seed);
         for i in 0..TOP_NODES {
-            key.top[i] = key.top_part(&th, i as u32, 0, &mut [], progress)?;
+            key.top[i] = key.top_part(&th, i as u32, 0, &mut [], k, progress)?;
         }
         key.pk_root = key.top_rest(&th, 0, &mut []);
         Some(key)
@@ -326,31 +347,31 @@ impl SecretKey {
         out
     }
 
-    fn prf(&self, th: &Th, adrs: Adrs) -> Node { th.two(adrs, self.seed[0], self.seed[1]) }
+    fn prf(&self, th: &Th, adrs: Adrs) -> State { th.two(adrs, self.seed[0], self.seed[1]) }
 
     /// The public leaf of a one-time key; with `sign`, also the chain values at those digits.
-    fn leaf(&self, th: &Th, ots: Ots, mut sign: Option<(&[u8; CHAINS], &mut [Node; CHAINS])>) -> Node {
+    fn leaf(&self, th: &Th, ots: Ots, k: &mut dyn Keccak, mut sign: Option<(&[u8; CHAINS], &mut [Node; CHAINS])>) -> Node {
         let (prf, hash) = (ots.adrs(WOTS_PRF), ots.adrs(WOTS_HASH));
-        let mut ends = [[0u64; 2]; CHAINS];
-        for i in 0..CHAINS {
-            let mut v = self.prf(th, prf.at(i as u32, 0));
-            for s in 0..=CHAIN_MAX {
-                if let Some((x, y)) = &mut sign {
+        let mut v = [[0u64; 2]; CHAINS];
+        hashes(k, CHAINS, |i| self.prf(th, prf.at(i as u32, 0)), |i, n| v[i] = n);
+        for s in 0..=CHAIN_MAX {
+            if let Some((x, y)) = &mut sign {
+                for i in 0..CHAINS {
                     if x[i] as u32 == s {
-                        y[i] = v;
+                        y[i] = v[i];
                     }
                 }
-                if s < CHAIN_MAX {
-                    v = th.one(hash.at(i as u32, s), v);
-                }
             }
-            ends[i] = v;
+            if s < CHAIN_MAX {
+                let last = v;
+                hashes(k, CHAINS, |i| th.one(hash.at(i as u32, s), last[i]), |i, n| v[i] = n);
+            }
         }
-        th.many(ots.adrs(WOTS_PK), &ends)
+        th.many(ots.adrs(WOTS_PK), &v)
     }
 
     /// The top tree below cached node `part`: its root, and the first siblings of leaf `open`.
-    fn top_part(&self, th: &Th, part: u32, open: u32, path: &mut [Node], progress: Progress) -> Option<Node> {
+    fn top_part(&self, th: &Th, part: u32, open: u32, path: &mut [Node], k: &mut dyn Keccak, progress: Progress) -> Option<Node> {
         let adrs = Adrs::new(2, 0, TREE, 0);
         tree(
             CACHE_HEIGHT,
@@ -358,10 +379,10 @@ impl SecretKey {
             open,
             path,
             |leaf| {
-                let n = self.leaf(th, Ots { layer: 2, tree: 0, leaf }, None);
+                let n = self.leaf(th, Ots { layer: 2, tree: 0, leaf }, k, None);
                 progress(LEAF_COST).then_some(n)
             },
-            |z, j, l, r| th.two(adrs.at(z as u32, j), l, r),
+            |z, j, l, r| hash(th.two(adrs.at(z as u32, j), l, r)),
         )
     }
 
@@ -374,35 +395,61 @@ impl SecretKey {
             open,
             path,
             |i| Some(self.top[i as usize]),
-            |z, j, l, r| th.two(adrs.at((z + CACHE_HEIGHT) as u32, j), l, r),
+            |z, j, l, r| hash(th.two(adrs.at((z + CACHE_HEIGHT) as u32, j), l, r)),
         )
         .unwrap_or([0; 2])
     }
 
     /// Opens the FORS trees of hypertree leaf `idx` into `out`: the FORS public key.
-    fn fors(&self, th: &Th, idx: u32, leaves: &[u32; FORS_TREES], out: &mut Out, progress: Progress) -> Option<Node> {
+    fn fors(
+        &self,
+        th: &Th,
+        idx: u32,
+        leaves: &[u32; FORS_TREES],
+        out: &mut Out,
+        k: &mut dyn Keccak,
+        progress: Progress,
+    ) -> Option<Node> {
         let ots = Ots::above(0, idx);
-        let (prf, hash) = (ots.adrs(FORS_PRF), ots.adrs(FORS_TREE));
+        let (prf, adrs) = (ots.adrs(FORS_PRF), ots.adrs(FORS_TREE));
         let mut roots = [[0u64; 2]; FORS_TREES];
-        for (k, root) in roots.iter_mut().enumerate() {
-            let first = (k as u32) << FORS_HEIGHT;
-            let open = first + leaves[k];
+        for (t, root) in roots.iter_mut().enumerate() {
+            let first = (t as u32) << FORS_HEIGHT;
+            let open = first + leaves[t];
             let mut path = [[0u64; 2]; FORS_HEIGHT];
             let mut opened = [0u64; 2];
+            // parts of BATCH leaves, level by level; then the tree above them
+            let (low, high) = path.split_at_mut(PART_HEIGHT);
             *root = tree(
-                FORS_HEIGHT,
-                first,
-                open,
-                &mut path,
-                |j| {
-                    let s = self.prf(th, prf.at(0, j));
-                    if j == open {
-                        opened = s;
+                FORS_HEIGHT - PART_HEIGHT,
+                first >> PART_HEIGHT,
+                open >> PART_HEIGHT,
+                high,
+                |part| {
+                    let mut j = part << PART_HEIGHT;
+                    let mut v = [[0u64; 2]; BATCH];
+                    hashes(k, BATCH, |i| self.prf(th, prf.at(0, j + i as u32)), |i, n| v[i] = n);
+                    if open >> PART_HEIGHT == part {
+                        opened = v[(open - j) as usize];
                     }
-                    let n = th.one(hash.at(0, j), s);
-                    (j % 64 != 63 || progress(64 * 3)).then_some(n)
+                    let last = v;
+                    hashes(k, BATCH, |i| th.one(adrs.at(0, j + i as u32), last[i]), |i, n| v[i] = n);
+                    for z in 0..PART_HEIGHT {
+                        if open >> PART_HEIGHT == part {
+                            low[z] = v[((open >> z ^ 1) - j) as usize];
+                        }
+                        j >>= 1;
+                        let last = v;
+                        hashes(
+                            k,
+                            BATCH >> (z + 1),
+                            |i| th.two(adrs.at(z as u32 + 1, j + i as u32), last[2 * i], last[2 * i + 1]),
+                            |i, n| v[i] = n,
+                        );
+                    }
+                    progress(3 << PART_HEIGHT).then_some(v[0])
                 },
-                |z, j, l, r| th.two(hash.at(z as u32, j), l, r),
+                |z, j, l, r| hash(th.two(adrs.at((z + PART_HEIGHT) as u32, j), l, r)),
             )?;
             out.nodes(&[opened]);
             out.nodes(&path);
@@ -412,7 +459,13 @@ impl SecretKey {
 
     /// Signs `msg` ([`SIGN_WORK`]). `None` if `progress` stopped it, or the key's cached nodes
     /// don't match its seed.
-    pub fn sign(&self, msg: &[u8; MESSAGE_LEN], sig: &mut [u8; SIG_LEN], progress: Progress) -> Option<()> {
+    pub fn sign(
+        &self,
+        msg: &[u8; MESSAGE_LEN],
+        sig: &mut [u8; SIG_LEN],
+        k: &mut dyn Keccak,
+        progress: Progress,
+    ) -> Option<()> {
         let th = Th(self.pk_seed);
         let public = self.public();
         let h = keccak256(&[&self.prf, &public[..16], &[0, TAG.len() as u8], TAG, msg]);
@@ -420,22 +473,31 @@ impl SecretKey {
         let (idx, leaves) = digest(&r, &public, msg);
         let mut out = Out(sig);
         out.put(&r);
-        let mut m = self.fors(&th, idx, &leaves, &mut out, progress)?;
+        let mut m = self.fors(&th, idx, &leaves, &mut out, k, progress)?;
         for layer in 0..3 {
             let ots = Ots::above(layer, idx);
             // the counter that makes the digits add up
             let enc = ots.adrs(WOTS_ENC);
-            let mut counter = 0u32;
-            let x = loop {
-                let d = th.counted(enc, m, counter);
-                if digit_sum(d) == TARGET_SUM {
-                    break codeword(d)?;
-                }
-                counter = counter.checked_add(1)?;
-                if counter % 256 == 0 && !progress(0) {
+            let mut first = 0u32;
+            let mut found = None;
+            while found.is_none() {
+                hashes(
+                    k,
+                    BATCH,
+                    |i| th.counted(enc, m, first + i as u32),
+                    |i, d| {
+                        if found.is_none() && digit_sum(d) == TARGET_SUM {
+                            found = Some((first + i as u32, d));
+                        }
+                    },
+                );
+                first = first.checked_add(BATCH as u32)?;
+                if !progress(0) {
                     return None;
                 }
-            };
+            }
+            let (counter, d) = found?;
+            let x = codeword(d)?;
             let mut y = [[0u64; 2]; CHAINS];
             let mut path = [[0u64; 2]; TOP];
             if layer < 2 {
@@ -447,19 +509,19 @@ impl SecretKey {
                     &mut path,
                     |leaf| {
                         let this = Ots { leaf, ..ots };
-                        let n = self.leaf(&th, this, (leaf == ots.leaf).then_some((&x, &mut y)));
+                        let n = self.leaf(&th, this, k, (leaf == ots.leaf).then_some((&x, &mut y)));
                         progress(LEAF_COST).then_some(n)
                     },
-                    |z, j, l, r| th.two(node_adrs.at(z as u32, j), l, r),
+                    |z, j, l, r| hash(th.two(node_adrs.at(z as u32, j), l, r)),
                 )?;
             } else {
                 let part = ots.leaf >> CACHE_HEIGHT;
                 let (low, high) = path.split_at_mut(CACHE_HEIGHT);
-                if self.top_part(&th, part, ots.leaf, low, progress)? != self.top[part as usize] {
+                if self.top_part(&th, part, ots.leaf, low, k, progress)? != self.top[part as usize] {
                     return None;
                 }
                 self.top_rest(&th, part, high);
-                self.leaf(&th, ots, Some((&x, &mut y)));
+                self.leaf(&th, ots, k, Some((&x, &mut y)));
             }
             out.put(&counter.to_be_bytes());
             out.nodes(&y);
@@ -482,17 +544,18 @@ pub fn verify(public: &[u8; PUBLIC_LEN], msg: &[u8; MESSAGE_LEN], sig: &[u8; SIG
     let climb = |adrs: Adrs, mut j: u32, mut n: Node, z: usize, sibling: Node| {
         let right = j & 1 == 1;
         j >>= 1;
-        n = if right { th.two(adrs.at(z as u32 + 1, j), sibling, n) } else { th.two(adrs.at(z as u32 + 1, j), n, sibling) };
+        let (l, r) = if right { (sibling, n) } else { (n, sibling) };
+        n = hash(th.two(adrs.at(z as u32 + 1, j), l, r));
         (j, n)
     };
     let ots = Ots::above(0, idx);
-    let hash = ots.adrs(FORS_TREE);
+    let fors = ots.adrs(FORS_TREE);
     let mut roots = [[0u64; 2]; FORS_TREES];
     for (k, root) in roots.iter_mut().enumerate() {
         let mut j = ((k as u32) << FORS_HEIGHT) + leaves[k];
-        let mut n = th.one(hash.at(0, j), next());
+        let mut n = hash(th.one(fors.at(0, j), next()));
         for z in 0..FORS_HEIGHT {
-            (j, n) = climb(hash, j, n, z, next());
+            (j, n) = climb(fors, j, n, z, next());
         }
         *root = n;
     }
@@ -501,7 +564,7 @@ pub fn verify(public: &[u8; PUBLIC_LEN], msg: &[u8; MESSAGE_LEN], sig: &[u8; SIG
         let ots = Ots::above(layer, idx);
         let (c, r) = rest.split_at(4);
         rest = r;
-        let Some(x) = codeword(th.counted(ots.adrs(WOTS_ENC), m, u32::from_be_bytes(c.try_into().unwrap()))) else {
+        let Some(x) = codeword(hash(th.counted(ots.adrs(WOTS_ENC), m, u32::from_be_bytes(c.try_into().unwrap())))) else {
             return false;
         };
         let mut next = || {
@@ -509,12 +572,12 @@ pub fn verify(public: &[u8; PUBLIC_LEN], msg: &[u8; MESSAGE_LEN], sig: &[u8; SIG
             rest = r;
             node(n)
         };
-        let hash = ots.adrs(WOTS_HASH);
+        let chain = ots.adrs(WOTS_HASH);
         let mut ends = [[0u64; 2]; CHAINS];
         for (i, end) in ends.iter_mut().enumerate() {
             *end = next();
             for s in x[i] as u32..CHAIN_MAX {
-                *end = th.one(hash.at(i as u32, s), *end);
+                *end = hash(th.one(chain.at(i as u32, s), *end));
             }
         }
         let mut n = th.many(ots.adrs(WOTS_PK), &ends);

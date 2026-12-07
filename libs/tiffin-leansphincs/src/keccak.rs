@@ -8,6 +8,45 @@ const RC: [u64; 24] = [
     0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
 ];
 
+/// The 25 lanes of Keccak-f[1600].
+pub type State = [u64; 25];
+/// States of a batch.
+pub const BATCH: usize = 64;
+
+/// Where a signature's many Keccak permutations are done, a batch at a time.
+pub trait Keccak {
+    /// Room for [`BATCH`] states.
+    fn states(&mut self) -> &mut [State];
+    /// Keccak-f on the first `n` states. Only the first two lanes of each result are used.
+    fn permute(&mut self, n: usize);
+}
+
+/// Keccak-f on each state by the CPU; only the first two lanes of each result are set.
+pub fn permute(states: &mut [State]) {
+    for s in states {
+        let [a, b] = f1600_16(s);
+        s[0] = a;
+        s[1] = b;
+    }
+}
+
+/// The CPU.
+pub struct Soft([State; BATCH]);
+
+impl Soft {
+    pub const fn new() -> Self { Soft([[0; 25]; BATCH]) }
+}
+
+impl Default for Soft {
+    fn default() -> Self { Self::new() }
+}
+
+impl Keccak for Soft {
+    fn states(&mut self) -> &mut [State] { &mut self.0 }
+
+    fn permute(&mut self, n: usize) { permute(&mut self.0[..n]) }
+}
+
 /// Rate of Keccak-256 in lanes (136 bytes).
 pub const RATE: usize = 17;
 pub const LAST: u64 = 0x80 << 56;

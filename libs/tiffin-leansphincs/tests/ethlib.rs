@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use tiffin_leansphincs::{SIG_LEN, SecretKey, verify};
+use tiffin_leansphincs::{SIG_LEN, SecretKey, Soft, verify};
 
 fn field(text: &str, name: &str) -> String {
     let line = text.lines().find(|l| l.trim_start().starts_with(&format!("{name}:"))).unwrap();
@@ -38,7 +38,7 @@ fn key_gen() {
     assert_eq!(all.len(), 2);
     for (name, t) in all {
         let seed = hex(&field(&t, "seed")).try_into().unwrap();
-        let key = SecretKey::generate(&seed, &mut |_| true).unwrap();
+        let key = SecretKey::generate(&seed, &mut Soft::new(), &mut |_| true).unwrap();
         assert_eq!(key.public()[..], hex(&field(&t, "output")), "{name}");
         assert_eq!(SecretKey::from_cache(&seed, &key.top_cache()).public(), key.public(), "{name}");
     }
@@ -51,10 +51,10 @@ fn sign() {
     for (name, t) in all {
         let seed = hex(&field(&t, "seed")).try_into().unwrap();
         let msg = hex(&field(&t, "message")).try_into().unwrap();
-        let key = SecretKey::generate(&seed, &mut |_| true).unwrap();
+        let key = SecretKey::generate(&seed, &mut Soft::new(), &mut |_| true).unwrap();
         let key = SecretKey::from_cache(&seed, &key.top_cache());
         let mut sig = [0u8; SIG_LEN];
-        key.sign(&msg, &mut sig, &mut |_| true).unwrap();
+        key.sign(&msg, &mut sig, &mut Soft::new(), &mut |_| true).unwrap();
         assert!(sig[..] == hex(&field(&t, "output")), "{name}");
         assert!(verify(&key.public(), &msg, &sig), "{name}");
     }
@@ -83,7 +83,7 @@ fn verify_cases() {
 fn stops_and_refuses_a_wrong_cache() {
     let seed = [7u8; 32];
     let mut calls = 0;
-    assert!(SecretKey::generate(&seed, &mut |_| { calls += 1; calls < 5 }).is_none());
+    assert!(SecretKey::generate(&seed, &mut Soft::new(), &mut |_| { calls += 1; calls < 5 }).is_none());
     let key = SecretKey::from_cache(&seed, &[1; tiffin_leansphincs::TOP_CACHE_LEN]);
-    assert!(key.sign(&[0; 32], &mut [0; SIG_LEN], &mut |_| true).is_none());
+    assert!(key.sign(&[0; 32], &mut [0; SIG_LEN], &mut Soft::new(), &mut |_| true).is_none());
 }
