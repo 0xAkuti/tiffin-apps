@@ -13,7 +13,9 @@
 //! Making the key takes as long, once: the worker does it when the app first starts and keeps the
 //! (public) top of the key's tree in the app's data.
 //!
-//! There are two keys, with different public keys. The reference key signs as EthLib does, byte for byte.
+//! There are two keys, with different public keys. The reference key is EthLib's. Once it was asked for, the
+//! worker uses its spare time to prepare signatures (`tiffin_leansphincs::Ahead`), half of it: the CPU is also
+//! the other apps'. With none prepared it signs as EthLib does, byte for byte.
 //! The fast key (`tiffin_leansphincs::FastKey`) needs a third of the time; it is Tiffin's own variation,
 //! may sign 65,536 times (counted here), and is made, in about a minute, when first asked for.
 //!
@@ -28,14 +30,14 @@
 //! With 0x80 added they are about the fast key: 0x81 also has it made, and its answer ends with
 //! how many signatures are left (u32le).
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tiffin_app::{App, HidError};
 use tiffin_leansphincs::{
-    FAST_CACHE_LEN, FAST_KEYGEN_WORK, FAST_LIMIT, FAST_SIGN_WORK, FastKey, KEYGEN_WORK, PUBLIC_LEN, SEED_LEN, SIG_LEN,
+    Ahead, FAST_CACHE_LEN, FAST_KEYGEN_WORK, FAST_LIMIT, FAST_SIGN_WORK, FastKey, KEYGEN_WORK, PUBLIC_LEN, SEED_LEN, SIG_LEN,
     SIGN_WORK, SecretKey, TOP_CACHE_LEN, keccak, verify,
 };
 use zeroize::Zeroizing;
@@ -66,6 +68,8 @@ const SIGNED: u8 = 4;
 
 /// How long a signature waits for a touch.
 const TOUCH_MS: u32 = 30_000;
+/// The longest pause while preparing signatures.
+const PAUSE: Duration = Duration::from_millis(50);
 const WORKER_STACK: usize = 32 * 1024;
 /// The signature is read in four parts.
 const PART: usize = SIG_LEN / 4;
@@ -106,6 +110,8 @@ static STATE: Mutex<State> =
 
 /// Work for the worker.
 enum Work {
+    /// Signatures with the reference key, in spare time from now on.
+    Prepare,
     MakeFast,
     Sign { id: u32, fast: bool, msg: [u8; 32] },
 }
@@ -114,6 +120,8 @@ enum Work {
 static DONE: AtomicU32 = AtomicU32::new(0);
 /// The current job; the worker drops one that isn't it any more. Changes only with `STATE` locked.
 static JOB: AtomicU32 = AtomicU32::new(0);
+/// The reference key was asked for.
+static USED: AtomicBool = AtomicBool::new(false);
 
 fn state() -> MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
 
@@ -211,6 +219,31 @@ fn make_fast(app: &App, seed: &[u8; SEED_LEN], chip: &mut Chip) -> Option<Box<Fa
     Some(key)
 }
 
+/// Prepares a bit of a signature, unless there is a new job after `id`. `false` if it can't.
+#[inline(never)]
+fn prepare(app: &App, ahead: &mut Ahead, key: &SecretKey, chip: &mut Chip, id: u32) -> bool {
+    let mut random = true;
+    let mut last = Instant::now();
+    let done = ahead.prepare(
+        key,
+        || {
+            let r = app.random().ok();
+            random = r.is_some();
+            r
+        },
+        chip,
+        &mut |_| {
+            std::thread::sleep(last.elapsed().min(PAUSE));
+            last = Instant::now();
+            JOB.load(Ordering::Relaxed) == id
+        },
+    );
+    if done.is_some() && ahead.is_full() {
+        log::info!("{} signatures prepared", ahead.len());
+    }
+    random
+}
+
 fn worker(app: &'static App, jobs: Receiver<Work>) {
     let Some(seed) = seed(app) else { return };
     let Ok(chip) = tiffin_app::Keccak::new(keccak::BATCH) else { return log::error!("not enough RAM") };
@@ -230,13 +263,36 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
         s
     };
     show(&key, &fast).stage = READY;
-    while let Ok(work) = jobs.recv() {
-        let Work::Sign { id, fast: with_fast, msg } = work else {
-            if fast.is_none() {
-                fast = make_fast(app, &seed, &mut chip);
+    let mut ahead = Ahead::new();
+    let mut preparing = false;
+    loop {
+        let work = if preparing && !ahead.is_full() {
+            let (id, work) = {
+                let _no_new_job = state();
+                (JOB.load(Ordering::Relaxed), jobs.try_recv())
+            };
+            if let Err(TryRecvError::Empty) = work {
+                preparing = prepare(app, &mut ahead, &key, &mut chip, id);
+                continue;
             }
-            idle(&mut show(&key, &fast));
-            continue;
+            work.ok()
+        } else {
+            jobs.recv().ok()
+        };
+        let (id, with_fast, msg) = match work {
+            None => return,
+            Some(Work::Prepare) => {
+                preparing = true;
+                continue;
+            }
+            Some(Work::MakeFast) => {
+                if fast.is_none() {
+                    fast = make_fast(app, &seed, &mut chip);
+                }
+                idle(&mut show(&key, &fast));
+                continue;
+            }
+            Some(Work::Sign { id, fast, msg }) => (id, fast, msg),
         };
         let start = Instant::now();
         let mut sig = Box::new([0u8; SIG_LEN]);
@@ -248,7 +304,10 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
         let (done, public) = match &fast {
             Some(f) if with_fast => (f.sign(&msg, &mut sig, &mut chip, &mut progress), f.public()),
             None if with_fast => (None, [0; PUBLIC_LEN]),
-            _ => (key.sign(&msg, &mut sig, &mut chip, &mut progress), key.public()),
+            _ => match app.random() {
+                Ok(r) => (ahead.sign(&key, &msg, &r, &mut sig, &mut chip, &mut progress), key.public()),
+                Err(_) => (key.sign(&msg, &mut sig, &mut chip, &mut progress), key.public()),
+            },
         };
         if !wanted() {
             continue;
@@ -259,8 +318,11 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
             log::error!("the signature doesn't check out, making the key again");
             if with_fast {
                 fast = make_fast(app, &seed, &mut chip);
-            } else if let Some(k) = make_key(app, &seed, &mut chip) {
-                key = k;
+            } else {
+                ahead.clear();
+                if let Some(k) = make_key(app, &seed, &mut chip) {
+                    key = k;
+                }
             }
         }
         let mut s = show(&key, &fast);
@@ -273,7 +335,7 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
         }
         s.ms = start.elapsed().as_millis() as u32;
         if good {
-            log::info!("signed in {} ms", s.ms);
+            log::info!("signed in {} ms, {} more prepared", s.ms, ahead.len());
             s.stage = SIGNED;
             if let Some(j) = &mut s.job {
                 j.sig = Some(sig);
@@ -404,6 +466,9 @@ fn status(app: &App, fast: bool) -> Vec<u8> {
 fn handle(app: &App, jobs: &Sender<Work>, req: &[u8]) -> Vec<u8> {
     let Some((&op, data)) = req.split_first() else { return vec![BAD_INPUT] };
     let fast = op & FAST != 0;
+    if !fast && !USED.swap(true, Ordering::Relaxed) {
+        jobs.send(Work::Prepare).ok();
+    }
     match op & !FAST {
         OP_STATUS if data.is_empty() => {
             if fast {

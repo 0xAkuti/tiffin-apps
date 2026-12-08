@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-ethpq"
-version = "1.3.0"
+version = "1.4.0"
 description = "A post-quantum key for an Ethereum smart account: leanSPHINCS signatures (EIP-8141), each with a touch"
 edition.workspace = true
 license.workspace = true
