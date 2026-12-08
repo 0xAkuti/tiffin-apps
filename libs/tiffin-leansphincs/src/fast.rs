@@ -30,7 +30,7 @@ pub const FAST_LIMIT: u32 = 1 << 16;
 const TREES: usize = 32;
 const TREES_HEIGHT: usize = TREES.trailing_zeros() as usize;
 /// Of each, the nodes at this height are kept.
-const KEPT_HEIGHT: usize = 5;
+const KEPT_HEIGHT: usize = 4;
 const KEPT: usize = 1 << (LOWER - KEPT_HEIGHT);
 
 const LEAF: u32 = Secrets::Eight.cost(64 * 3 + 8, 64);
