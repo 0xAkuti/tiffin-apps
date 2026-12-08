@@ -6,7 +6,7 @@ checks it in a small RV32 interpreter: `python3 gen.py` writes and checks, `--ch
 How it works: state and a second buffer in RAM, read from one and written to the other, one
 output plane at a time (theta's ten D words stay in registers). Six lanes are kept complemented
 (the XKCP's "lane complementing"), so chi needs one NOT a plane. Loads and shifts are scheduled
-away from their uses, which stall on this CPU (VexRiscv, no early shift results).
+away from their uses, which stall on this CPU (VexRiscv, no early shift results), and stores apart.
 """
 import os
 import random
@@ -95,23 +95,19 @@ def plane(y):
         n = T[5]
         e("xori", n, b[int(neg)][h], -1)
         val = lambda s: n if s[0] == "~" else b[int(s)][h]
-        outs = []
-        for x, (base, p, op, q) in enumerate(rows):
+        # each stored at once: the CPU's cache writes through, so stores in a row stall
+        for x in (1, 2, 3, 4, 0) if y == 0 else range(5):
+            base, p, op, q = rows[x]
             t = T[x]
+            iota = (x, y) == (0, 0)
+            if iota:
+                e("lw", T[1], f"{RC_AT}(sp)")
             e("or" if op == "|" else "and", t, val(p), val(q))
             e("xor", t, t, val(base))
-            outs.append(t)
-        if y == 0:  # iota; n is free now
-            e("lw", n, f"{RC_AT}(sp)")
-            # (scheduled: the stores below don't depend on it)
-            for x in range(1, 5):
-                e("sw", outs[x], f"{8 * (x + 5 * y) + 4 * h}({DST})")
-            e("lw", n, f"{4 * h}({n})")
-            e("xor", outs[0], outs[0], n)
-            e("sw", outs[0], f"{8 * (5 * y) + 4 * h}({DST})")
-        else:
-            for x in range(5):
-                e("sw", outs[x], f"{8 * (x + 5 * y) + 4 * h}({DST})")
+            if iota:
+                e("lw", T[1], f"{4 * h}({T[1]})")
+                e("xor", t, t, T[1])
+            e("sw", t, f"{8 * (x + 5 * y) + 4 * h}({DST})")
 
 
 def build():
