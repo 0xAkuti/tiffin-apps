@@ -9,7 +9,7 @@
 //! A signature is about 250,000 Keccak permutations: seconds of work. A worker thread does it,
 //! starting when the request comes, while the owner is asked for a touch; the computer polls and
 //! reads the signature in parts. Without a touch the work is dropped and nothing is handed out.
-//! The hashing is done a batch at a time by the device's Keccak service, where the firmware has one.
+//! The hashing is done hundreds at a time by the device's Keccak service, where the firmware has one.
 //! Making the key takes as long, once: the worker does it when the app first starts and keeps the
 //! (public) top of the key's tree in the app's data.
 //!
@@ -125,8 +125,17 @@ impl keccak::Keccak for Chip {
 
     fn permute(&mut self, n: usize, lanes: usize) {
         // a few aren't worth the call
-        if n < 8 || !self.0.permute(n, lanes) {
+        if n < 4 || !self.0.permute(n, lanes) {
             keccak::permute(&mut self.0.states()[..n], lanes);
+        }
+    }
+
+    fn chains(&mut self) -> (&mut keccak::Head, &mut [keccak::Job]) { self.0.chains() }
+
+    fn run(&mut self, n: usize, steps: usize) {
+        if !self.0.run(n, steps) {
+            let (head, jobs) = self.0.chains();
+            keccak::run(head, &mut jobs[..n], steps);
         }
     }
 }

@@ -11,7 +11,24 @@ const RC: [u64; 24] = [
 /// The 25 lanes of Keccak-f[1600].
 pub type State = [u64; 25];
 /// States of a batch.
-pub const BATCH: usize = 64;
+pub const BATCH: usize = 128;
+
+/// Many chains of hashes at once: the first hash of each is of the head's state, changed by its job's
+/// lanes, and every later one of the result before it.
+///
+/// What the chains of a batch have in common, in lanes: the first hash's state (25), then lanes 4 to
+/// 10 of the second, third and fourth hash's (7 each; their other lanes are the first's).
+pub type Head = [u64; HEAD];
+const HEAD: usize = 64;
+/// What is a chain's own: XORed into lanes 4 to 9 of its first hash's state. Of the later ones, lanes 4 and 5
+/// get the same, and 6 and 7 the first two lanes of the last result. The last hash's first two
+/// lanes come back in the job's first two.
+pub type Job = [u64; 6];
+/// Chains of a batch.
+pub const JOBS: usize = 512;
+/// Most hashes of a chain.
+pub const STEPS: usize = 4;
+const _: () = assert!(HEAD + JOBS * 6 <= BATCH * 25);
 
 /// Where a signature's many Keccak permutations are done, a batch at a time.
 pub trait Keccak {
@@ -19,6 +36,44 @@ pub trait Keccak {
     fn states(&mut self) -> &mut [State];
     /// Keccak-f on the first `n` states. Only the first `lanes` lanes of each result are used.
     fn permute(&mut self, n: usize, lanes: usize);
+    /// Room for the head and [`JOBS`] jobs of chains, in the memory of [`states`](Self::states).
+    fn chains(&mut self) -> (&mut Head, &mut [Job]);
+    /// The first `n` chains, of `steps` hashes each. Head and jobs are as they were, but for the results.
+    fn run(&mut self, n: usize, steps: usize);
+}
+
+/// The memory of [`Keccak::states`] as that of [`Keccak::chains`].
+pub fn split(states: &mut [State]) -> (&mut Head, &mut [Job]) {
+    let (head, jobs) = states.as_flattened_mut().split_at_mut(HEAD);
+    (head.try_into().unwrap(), jobs.as_chunks_mut().0)
+}
+
+/// Writes the head of chains whose hashes' states are `steps`.
+pub fn set_head(head: &mut Head, steps: &[State]) {
+    head[..25].copy_from_slice(&steps[0]);
+    for (seven, s) in head[25..].chunks_exact_mut(7).zip(&steps[1..]) {
+        debug_assert!(s[..4] == steps[0][..4] && s[11..] == steps[0][11..]);
+        seven.copy_from_slice(&s[4..11]);
+    }
+}
+
+/// Chains by the CPU.
+pub fn run(head: &Head, jobs: &mut [Job], steps: usize) {
+    for job in jobs {
+        let mut last = [job[2], job[3]];
+        for step in 0..steps {
+            let mut a: State = head[..25].try_into().unwrap();
+            if step > 0 {
+                a[4..11].copy_from_slice(&head[18 + 7 * step..][..7]);
+            }
+            let [x, y] = if step > 0 { [0; 2] } else { [job[4], job[5]] };
+            for (l, x) in a[4..10].iter_mut().zip([job[0], job[1], last[0], last[1], x, y]) {
+                *l ^= x;
+            }
+            last = f1600_16(&mut a);
+        }
+        job[..2].copy_from_slice(&last);
+    }
 }
 
 /// Keccak-f on each state by the CPU; only the first `lanes` lanes of each result are set.
@@ -49,6 +104,13 @@ impl Keccak for Soft {
     fn states(&mut self) -> &mut [State] { &mut self.0 }
 
     fn permute(&mut self, n: usize, lanes: usize) { permute(&mut self.0[..n], lanes) }
+
+    fn chains(&mut self) -> (&mut Head, &mut [Job]) { split(&mut self.0) }
+
+    fn run(&mut self, n: usize, steps: usize) {
+        let (head, jobs) = self.chains();
+        run(head, &mut jobs[..n], steps);
+    }
 }
 
 /// Rate of Keccak-256 in lanes (136 bytes).

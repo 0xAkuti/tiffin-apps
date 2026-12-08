@@ -91,40 +91,21 @@ impl FastKey {
         let mut key = Self::expand(seed);
         let FastKey { core, pk_root, top_path, top_counter, middle, middle_path, bottoms } = &mut *key;
         let th = &Th(core.pk_seed);
-        let adrs = Adrs::new(2, 0, TREE, 0);
-        *pk_root = tree(
-            TOP,
-            0,
-            0,
-            top_path,
-            |leaf| {
-                let n = core.leaf(th, Ots { leaf, ..TOP_KEY }, k, None);
-                progress(LEAF).then_some(n)
-            },
-            |z, j, l, r| hash(th.two(adrs.at(z as u32, j), l, r)),
-        )?;
-        let adrs = Adrs::new(1, 0, TREE, 0);
+        *pk_root = core.ots_tree(th, TOP_KEY, TOP, 0, top_path, k, progress, |_, _| {})?;
         let mut path = [[0; 2]; LOWER];
-        let root = tree(
-            LOWER,
-            0,
-            0,
-            &mut path,
-            |leaf| {
-                let n = core.leaf(th, middle_key(leaf), k, None);
-                if let Some(kept) = middle.get_mut(leaf as usize) {
-                    *kept = n;
-                }
-                progress(LEAF).then_some(n)
-            },
-            |z, j, l, r| hash(th.two(adrs.at(z as u32, j), l, r)),
-        )?;
+        let root = core.ots_tree(th, middle_key(0), LOWER, 0, &mut path, k, progress, |leaf, n| {
+            if let Some(kept) = middle.get_mut(leaf as usize) {
+                *kept = n;
+            }
+        })?;
         middle_path.copy_from_slice(&path[TREES_HEIGHT..]);
         *top_counter = counter(th, TOP_KEY.adrs(WOTS_ENC), root, k, progress)?.0;
         for (b, bottom) in bottoms.iter_mut().enumerate() {
             let b = b as u32;
             for (part, n) in bottom.nodes.iter_mut().enumerate() {
-                *n = bottom_part(core, th, b, part as u32, 0, &mut [], k, progress, None)?;
+                let ots = Ots { layer: 0, tree: b, leaf: 0 };
+                let first = (part as u32) << KEPT_HEIGHT;
+                *n = core.ots_tree(th, ots, KEPT_HEIGHT, first, &mut [], k, progress, |_, _| {})?;
             }
             let root = bottom_rest(th, b, &bottom.nodes, 0, &mut []);
             bottom.counter = counter(th, middle_key(b).adrs(WOTS_ENC), root, k, progress)?.0;
@@ -247,8 +228,13 @@ impl FastKey {
         let mut path = [[0u64; 2]; LOWER];
         let (low, high) = path.split_at_mut(KEPT_HEIGHT);
         let part = ots.leaf >> KEPT_HEIGHT;
-        let made = bottom_part(&self.core, th, ots.tree, part, ots.leaf, low, k, progress, Some((&x, &mut y)))?;
-        if made != bottom.nodes[part as usize] {
+        let mut leaf = [0; 2];
+        let made = self.core.ots_tree(th, ots, KEPT_HEIGHT, part << KEPT_HEIGHT, low, k, progress, |i, n| {
+            if i == ots.leaf {
+                leaf = n;
+            }
+        })?;
+        if made != bottom.nodes[part as usize] || self.core.leaf(th, ots, k, Some((&x, &mut y))) != leaf {
             return None;
         }
         let m = bottom_rest(th, ots.tree, &bottom.nodes, part, high);
@@ -294,35 +280,6 @@ impl FastKey {
 
 /// Whether this leaf of the hypertree is one that signs.
 fn ours(idx: u32) -> bool { (idx as usize) < TREES << LOWER }
-
-/// Bottom tree `b` below kept node `part`: that node, and the first siblings of leaf `open`, which with
-/// `sign` also gives its chain values at those digits.
-#[allow(clippy::too_many_arguments)]
-fn bottom_part(
-    core: &Core,
-    th: &Th,
-    b: u32,
-    part: u32,
-    open: u32,
-    path: &mut [Node],
-    k: &mut dyn Keccak,
-    progress: Progress,
-    mut sign: Option<(&[u8; CHAINS], &mut [Node; CHAINS])>,
-) -> Option<Node> {
-    let adrs = Adrs::new(0, b, TREE, 0);
-    tree(
-        KEPT_HEIGHT,
-        part << KEPT_HEIGHT,
-        open,
-        path,
-        |leaf| {
-            let this = sign.as_mut().filter(|_| leaf == open).map(|(x, y)| (*x, &mut **y));
-            let n = core.leaf(th, Ots { layer: 0, tree: b, leaf }, k, this);
-            progress(LEAF).then_some(n)
-        },
-        |z, j, l, r| hash(th.two(adrs.at(z as u32, j), l, r)),
-    )
-}
 
 /// Bottom tree `b` above its kept nodes: the root, and the siblings of kept node `open`.
 fn bottom_rest(th: &Th, b: u32, nodes: &[Node; KEPT], open: u32, path: &mut [Node]) -> Node {
