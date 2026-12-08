@@ -112,7 +112,7 @@ enum Work {
 
 /// Keccak permutations done on the job at hand.
 static DONE: AtomicU32 = AtomicU32::new(0);
-/// The current job; the worker drops one that isn't it any more.
+/// The current job; the worker drops one that isn't it any more. Changes only with `STATE` locked.
 static JOB: AtomicU32 = AtomicU32::new(0);
 
 fn state() -> MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -226,7 +226,7 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
             if fast.is_none() {
                 fast = make_fast(app, &seed, &mut chip);
             }
-            show(&key, &fast).stage = READY;
+            idle(&mut show(&key, &fast));
             continue;
         };
         let start = Instant::now();
@@ -255,6 +255,13 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
             }
         }
         let mut s = show(&key, &fast);
+        // asked again now that no new request can come: this signature is for its own request only
+        if !wanted() {
+            if s.stage == MAKING_KEY {
+                idle(&mut s);
+            }
+            continue;
+        }
         s.ms = start.elapsed().as_millis() as u32;
         if good {
             log::info!("signed in {} ms", s.ms);
@@ -269,6 +276,15 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
     }
 }
 
+/// The worker is done with a key: the stage the job at hand is at, if there is one.
+fn idle(s: &mut State) {
+    s.stage = match &s.job {
+        Some(Job { sig: Some(_), .. }) => SIGNED,
+        Some(_) => SIGNING,
+        None => READY,
+    };
+}
+
 /// Drops the job at hand.
 fn drop_job() {
     let mut s = state();
@@ -281,7 +297,6 @@ fn drop_job() {
 fn want_fast(jobs: &Sender<Work>) {
     let mut s = state();
     if s.public[1] == [0; PUBLIC_LEN] && matches!(s.stage, READY | SIGNED) && jobs.send(Work::MakeFast).is_ok() {
-        s.job = None;
         s.stage = MAKING_KEY;
         s.making_fast = true;
         DONE.store(0, Ordering::Relaxed);
