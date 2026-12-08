@@ -13,8 +13,8 @@
 //! Making the key takes as long, once: the worker does it when the app first starts and keeps the
 //! (public) top of the key's tree in the app's data.
 //!
-//! There are two keys, with different public keys. The reference key is EthLib's. Once it was asked for, the
-//! worker uses its spare time to prepare signatures (`tiffin_leansphincs::Ahead`), half of it: the CPU is also
+//! There are two keys, with different public keys. The reference key is EthLib's. The worker
+//! uses its spare time to prepare signatures (`tiffin_leansphincs::Ahead`), half of it: the CPU is also
 //! the other apps'. With none prepared it signs as EthLib does, byte for byte.
 //! The fast key (`tiffin_leansphincs::FastKey`) needs a third of the time; it is Tiffin's own variation,
 //! may sign 65,536 times (counted here), and is made, in about a minute, when first asked for.
@@ -30,7 +30,7 @@
 //! With 0x80 added they are about the fast key: 0x81 also has it made, and its answer ends with
 //! how many signatures are left (u32le).
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -110,8 +110,6 @@ static STATE: Mutex<State> =
 
 /// Work for the worker.
 enum Work {
-    /// Signatures with the reference key, in spare time from now on.
-    Prepare,
     MakeFast,
     Sign { id: u32, fast: bool, msg: [u8; 32] },
 }
@@ -120,8 +118,6 @@ enum Work {
 static DONE: AtomicU32 = AtomicU32::new(0);
 /// The current job; the worker drops one that isn't it any more. Changes only with `STATE` locked.
 static JOB: AtomicU32 = AtomicU32::new(0);
-/// The reference key was asked for.
-static USED: AtomicBool = AtomicBool::new(false);
 
 fn state() -> MutexGuard<'static, State> { STATE.lock().unwrap_or_else(|e| e.into_inner()) }
 
@@ -264,7 +260,7 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
     };
     show(&key, &fast).stage = READY;
     let mut ahead = Ahead::new();
-    let mut preparing = false;
+    let mut preparing = true;
     loop {
         let work = if preparing && !ahead.is_full() {
             let (id, work) = {
@@ -281,10 +277,6 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
         };
         let (id, with_fast, msg) = match work {
             None => return,
-            Some(Work::Prepare) => {
-                preparing = true;
-                continue;
-            }
             Some(Work::MakeFast) => {
                 if fast.is_none() {
                     fast = make_fast(app, &seed, &mut chip);
@@ -466,9 +458,6 @@ fn status(app: &App, fast: bool) -> Vec<u8> {
 fn handle(app: &App, jobs: &Sender<Work>, req: &[u8]) -> Vec<u8> {
     let Some((&op, data)) = req.split_first() else { return vec![BAD_INPUT] };
     let fast = op & FAST != 0;
-    if !fast && !USED.swap(true, Ordering::Relaxed) {
-        jobs.send(Work::Prepare).ok();
-    }
     match op & !FAST {
         OP_STATUS if data.is_empty() => {
             if fast {
