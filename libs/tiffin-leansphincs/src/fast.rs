@@ -20,7 +20,7 @@
 
 use alloc::boxed::Box;
 
-use crate::keccak::{Keccak, LAST, RATE};
+use crate::keccak::Keccak;
 use crate::*;
 
 /// Signatures a [`FastKey`] may make.
@@ -29,9 +29,6 @@ pub const FAST_LIMIT: u32 = 1 << 16;
 /// Bottom trees that sign: a power of two, at most 256.
 const TREES: usize = 32;
 const TREES_HEIGHT: usize = TREES.trailing_zeros() as usize;
-/// Of each, the nodes at this height are kept.
-const KEPT_HEIGHT: usize = 4;
-const KEPT: usize = 1 << (LOWER - KEPT_HEIGHT);
 
 const LEAF: u32 = Secrets::Eight.cost(64 * 3 + 8, 64);
 /// Work (Keccak permutations, about) of making a fast key; the counter searches (480,000) aren't counted.
@@ -102,12 +99,12 @@ impl FastKey {
         *top_counter = counter(th, TOP_KEY.adrs(WOTS_ENC), root, k, progress)?.0;
         for (b, bottom) in bottoms.iter_mut().enumerate() {
             let b = b as u32;
+            let ots = Ots { layer: 0, tree: b, leaf: 0 };
             for (part, n) in bottom.nodes.iter_mut().enumerate() {
-                let ots = Ots { layer: 0, tree: b, leaf: 0 };
                 let first = (part as u32) << KEPT_HEIGHT;
                 *n = core.ots_tree(th, ots, KEPT_HEIGHT, first, &mut [], k, progress, |_, _| {})?;
             }
-            let root = bottom_rest(th, b, &bottom.nodes, 0, &mut []);
+            let root = kept_rest(th, ots, &bottom.nodes, 0, &mut []);
             bottom.counter = counter(th, middle_key(b).adrs(WOTS_ENC), root, k, progress)?.0;
         }
         Some(key)
@@ -159,46 +156,7 @@ impl FastKey {
 
     /// The first randomizer that has one of our leaves sign `msg`.
     fn randomizer(&self, msg: &[u8; MESSAGE_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<[u8; 16]> {
-        let public = self.public();
-        let first = node(&self.core.randomizer(msg));
-        let nth = |i: u32| [first[0], first[1].wrapping_add(i as u64)];
-        // the digest's first hash: R, public key, message, a zero counter
-        let mut a = [0u64; 25];
-        for (l, b) in a[2..10].iter_mut().zip(public.chunks_exact(8).chain(msg.chunks_exact(8))) {
-            *l = u64::from_le_bytes(b.try_into().unwrap());
-        }
-        a[10] = 1 << 32;
-        a[RATE - 1] = LAST;
-        let mut from = 0u32;
-        loop {
-            let mut found = None;
-            permutations(
-                k,
-                BATCH,
-                4,
-                |i| {
-                    let mut a = a;
-                    [a[0], a[1]] = nth(from + i as u32);
-                    a
-                },
-                |i, s| {
-                    // its last bytes are the leaf's upper bits; the rest is another hash
-                    if found.is_none() && (s[3] >> 48) & 0xff03 == 0 {
-                        let r = bytes(nth(from + i as u32));
-                        if ours(digest(&r, &public, msg).0) {
-                            found = Some(r);
-                        }
-                    }
-                },
-            );
-            if found.is_some() {
-                return found;
-            }
-            from = from.checked_add(BATCH as u32)?;
-            if !progress(0) {
-                return None;
-            }
-        }
+        randomizer_for(&self.public(), msg, node(&self.core.randomizer(msg)), |middle| middle == 0, ours, k, progress)
     }
 
     /// Signs `msg` ([`FAST_SIGN_WORK`]), always with the same signature. `None` if `progress`
@@ -220,29 +178,14 @@ impl FastKey {
         out.put(&r);
         let m = self.core.fors(th, idx, &leaves, &mut out, k, progress)?;
 
-        // the bottom tree: the part around the leaf is made again
         let ots = Ots::above(0, idx);
         let bottom = &self.bottoms[ots.tree as usize];
-        let (c, x) = counter(th, ots.adrs(WOTS_ENC), m, k, progress)?;
-        let mut y = [[0u64; 2]; CHAINS];
-        let mut path = [[0u64; 2]; LOWER];
-        let (low, high) = path.split_at_mut(KEPT_HEIGHT);
-        let part = ots.leaf >> KEPT_HEIGHT;
-        let mut leaf = [0; 2];
-        let made = self.core.ots_tree(th, ots, KEPT_HEIGHT, part << KEPT_HEIGHT, low, k, progress, |i, n| {
-            if i == ots.leaf {
-                leaf = n;
-            }
-        })?;
-        if made != bottom.nodes[part as usize] || self.core.leaf(th, ots, k, Some((&x, &mut y))) != leaf {
-            return None;
-        }
-        let m = bottom_rest(th, ots.tree, &bottom.nodes, part, high);
-        out.layer(c, &y, &path);
+        let m = self.core.sign_kept(th, ots, &bottom.nodes, m, &mut out, k, progress)?;
 
         // the middle tree, from what was kept
         let ots = middle_key(ots.tree);
-        if self.signed(th, ots, bottom.counter, m, &mut y, k)? != self.middle[ots.leaf as usize] {
+        let mut y = [[0u64; 2]; CHAINS];
+        if self.core.signed(th, ots, bottom.counter, m, &mut y, k)? != self.middle[ots.leaf as usize] {
             return None;
         }
         let adrs = Adrs::new(1, 0, TREE, 0);
@@ -262,38 +205,13 @@ impl FastKey {
         out.layer(bottom.counter, &y, &path);
 
         // the top tree: its first leaf
-        let mut n = self.signed(th, TOP_KEY, self.top_counter, m, &mut y, k)?;
-        let adrs = Adrs::new(2, 0, TREE, 0);
-        for (z, sibling) in self.top_path.iter().enumerate() {
-            n = hash(th.two(adrs.at(z as u32 + 1, 0), n, *sibling));
-        }
-        out.layer(self.top_counter, &y, &self.top_path);
-        (n == self.pk_root).then_some(())
-    }
-
-    /// Signs `m` with a one-time key of an upper layer and the counter found for it: the key's leaf.
-    fn signed(&self, th: &Th, ots: Ots, counter: u32, m: Node, y: &mut [Node; CHAINS], k: &mut dyn Keccak) -> Option<Node> {
-        let x = codeword(hash(th.counted(ots.adrs(WOTS_ENC), m, counter)))?;
-        Some(self.core.leaf(th, ots, k, Some((&x, y))))
+        let root = self.core.sign_ready(th, TOP_KEY, self.top_counter, &self.top_path, m, &mut out, k)?;
+        (root == self.pk_root).then_some(())
     }
 }
 
 /// Whether this leaf of the hypertree is one that signs.
 fn ours(idx: u32) -> bool { (idx as usize) < TREES << LOWER }
-
-/// Bottom tree `b` above its kept nodes: the root, and the siblings of kept node `open`.
-fn bottom_rest(th: &Th, b: u32, nodes: &[Node; KEPT], open: u32, path: &mut [Node]) -> Node {
-    let adrs = Adrs::new(0, b, TREE, 0);
-    tree(
-        LOWER - KEPT_HEIGHT,
-        0,
-        open,
-        path,
-        |i| Some(nodes[i as usize]),
-        |z, j, l, r| hash(th.two(adrs.at((z + KEPT_HEIGHT) as u32, j), l, r)),
-    )
-    .unwrap_or([0; 2])
-}
 
 #[cfg(test)]
 mod tests {

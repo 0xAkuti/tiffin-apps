@@ -11,16 +11,19 @@
 //! signature then needs about 250,000 Keccak permutations instead of 525,000. Nearly all of them
 //! are done hundreds at a time, so that hardware can ([`keccak::Keccak`]).
 //!
-//! [`SecretKey`] is the reference: EthLib's keys and signatures, byte for byte. [`FastKey`] makes
-//! signatures every verifier takes with a third of the work, for fewer of them ([`FAST_LIMIT`]).
+//! [`SecretKey`] is the reference: EthLib's keys and signatures, byte for byte. [`Ahead`] does half of
+//! its signatures' work before the message is known. [`FastKey`] makes signatures every verifier takes with a
+//! third of the work, for fewer of them ([`FAST_LIMIT`]).
 
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
+mod ahead;
 mod fast;
 pub mod keccak;
 
+pub use ahead::{AHEAD, Ahead};
 pub use fast::{FAST_CACHE_LEN, FAST_KEYGEN_WORK, FAST_LIMIT, FAST_SIGN_WORK, FastKey};
 use keccak::{JOBS, Keccak, LAST, RATE, State, f1600, f1600_16, keccak256, set_head};
 pub use keccak::{BATCH, Soft};
@@ -45,9 +48,11 @@ const TOP: usize = 10;
 const LAYER_HEIGHT: [usize; 3] = [LOWER, LOWER, TOP];
 const FORS_TREES: usize = 24;
 const FORS_HEIGHT: usize = 10;
-/// The top tree's nodes at this height are kept.
-const CACHE_HEIGHT: usize = 4;
-const TOP_NODES: usize = 1 << (TOP - CACHE_HEIGHT);
+/// Trees that aren't made again whole are kept as their nodes at this height.
+const KEPT_HEIGHT: usize = 4;
+/// Of the top tree, and of one below.
+const TOP_NODES: usize = 1 << (TOP - KEPT_HEIGHT);
+const KEPT: usize = 1 << (LOWER - KEPT_HEIGHT);
 /// FORS trees are made in parts of this height, as many leaves as a batch has; their nodes
 /// at `FORS_LOW`, level by level, and what is above of all trees together.
 const PART_HEIGHT: usize = JOBS.trailing_zeros() as usize;
@@ -65,7 +70,7 @@ const LEAF_COST: u32 = 64 * 4 + 8;
 /// Work (Keccak permutations, about) of making a key.
 pub const KEYGEN_WORK: u32 = (1 << TOP) * LEAF_COST;
 /// Work of a signature; the counter search (44,000 on average) is not counted.
-pub const SIGN_WORK: u32 = (FORS_TREES as u32 * 3 << FORS_HEIGHT) + ((2 << LOWER) + (1 << CACHE_HEIGHT)) * LEAF_COST;
+pub const SIGN_WORK: u32 = (FORS_TREES as u32 * 3 << FORS_HEIGHT) + ((2 << LOWER) + (1 << KEPT_HEIGHT)) * LEAF_COST;
 
 // address types
 const WOTS_HASH: u32 = 0;
@@ -502,6 +507,91 @@ impl Core {
         th.many(ots.adrs(WOTS_PK), v.into_iter())
     }
 
+    /// Signs `m` with one-time key `ots` of a lower layer into `out`; its whole tree is made: the root.
+    #[allow(clippy::too_many_arguments)]
+    fn sign_whole(&self, th: &Th, ots: Ots, m: Node, out: &mut Out, k: &mut dyn Keccak, progress: Progress) -> Option<Node> {
+        let (c, x) = counter(th, ots.adrs(WOTS_ENC), m, k, progress)?;
+        let mut path = [[0u64; 2]; LOWER];
+        let mut leaf = [0; 2];
+        let root = self.ots_tree(th, ots, LOWER, 0, &mut path, k, progress, |i, n| {
+            if i == ots.leaf {
+                leaf = n;
+            }
+        })?;
+        let mut y = [[0u64; 2]; CHAINS];
+        // the leaf that signs is made twice: a difference is a fault
+        if self.leaf(th, ots, k, Some((&x, &mut y))) != leaf {
+            return None;
+        }
+        out.layer(c, &y, &path);
+        Some(root)
+    }
+
+    /// Signs `m` with one-time key `ots` into `out`. Of its tree, whose kept nodes are `kept`, only the part
+    /// around the key is made: the root, or `None` if that part isn't the tree's.
+    #[allow(clippy::too_many_arguments)]
+    fn sign_kept(
+        &self,
+        th: &Th,
+        ots: Ots,
+        kept: &[Node],
+        m: Node,
+        out: &mut Out,
+        k: &mut dyn Keccak,
+        progress: Progress,
+    ) -> Option<Node> {
+        let (c, x) = counter(th, ots.adrs(WOTS_ENC), m, k, progress)?;
+        let mut path = [[0u64; 2]; TOP];
+        let path = &mut path[..LAYER_HEIGHT[ots.layer as usize]];
+        let (low, high) = path.split_at_mut(KEPT_HEIGHT);
+        let part = ots.leaf >> KEPT_HEIGHT;
+        let mut leaf = [0; 2];
+        let made = self.ots_tree(th, ots, KEPT_HEIGHT, part << KEPT_HEIGHT, low, k, progress, |i, n| {
+            if i == ots.leaf {
+                leaf = n;
+            }
+        })?;
+        let mut y = [[0u64; 2]; CHAINS];
+        if made != kept[part as usize] || self.leaf(th, ots, k, Some((&x, &mut y))) != leaf {
+            return None;
+        }
+        let root = kept_rest(th, ots, kept, part, high);
+        out.layer(c, &y, path);
+        Some(root)
+    }
+
+    /// Signs `m` with one-time key `ots` into `out`; the counter and the siblings on the way up its tree are
+    /// known: the root.
+    #[allow(clippy::too_many_arguments)]
+    fn sign_ready(
+        &self,
+        th: &Th,
+        ots: Ots,
+        counter: u32,
+        path: &[Node],
+        m: Node,
+        out: &mut Out,
+        k: &mut dyn Keccak,
+    ) -> Option<Node> {
+        let mut y = [[0u64; 2]; CHAINS];
+        let mut n = self.signed(th, ots, counter, m, &mut y, k)?;
+        let adrs = Adrs::new(ots.layer, ots.tree, TREE, 0);
+        let mut j = ots.leaf;
+        for (z, &sibling) in path.iter().enumerate() {
+            let (l, r) = if j & 1 == 1 { (sibling, n) } else { (n, sibling) };
+            j >>= 1;
+            n = hash(th.two(adrs.at(z as u32 + 1, j), l, r));
+        }
+        out.layer(counter, &y, path);
+        Some(n)
+    }
+
+    /// Signs `m` with a one-time key and the counter found for it: the key's leaf.
+    fn signed(&self, th: &Th, ots: Ots, counter: u32, m: Node, y: &mut [Node; CHAINS], k: &mut dyn Keccak) -> Option<Node> {
+        let x = codeword(hash(th.counted(ots.adrs(WOTS_ENC), m, counter)))?;
+        Some(self.leaf(th, ots, k, Some((&x, y))))
+    }
+
     /// Opens the FORS trees of hypertree leaf `idx` into `out`: the FORS public key.
     #[inline(never)]
     fn fors(
@@ -605,6 +695,72 @@ impl Core {
     }
 }
 
+/// `ots`' tree above its kept nodes: the root, and the siblings of kept node `open`.
+fn kept_rest(th: &Th, ots: Ots, kept: &[Node], open: u32, path: &mut [Node]) -> Node {
+    let adrs = Adrs::new(ots.layer, ots.tree, TREE, 0);
+    tree(
+        LAYER_HEIGHT[ots.layer as usize] - KEPT_HEIGHT,
+        0,
+        open,
+        path,
+        |i| Some(kept[i as usize]),
+        |z, j, l, r| hash(th.two(adrs.at((z + KEPT_HEIGHT) as u32, j), l, r)),
+    )
+    .unwrap_or([0; 2])
+}
+
+/// The first randomizer from `first` on that has a leaf `ours` sign `msg`; `middle`: whether one of ours is
+/// below that middle tree.
+fn randomizer_for(
+    public: &[u8; PUBLIC_LEN],
+    msg: &[u8; MESSAGE_LEN],
+    first: Node,
+    middle: impl Fn(u32) -> bool,
+    ours: impl Fn(u32) -> bool,
+    k: &mut dyn Keccak,
+    progress: Progress,
+) -> Option<[u8; 16]> {
+    let nth = |i: u32| [first[0], first[1].wrapping_add(i as u64)];
+    // the digest's first hash: R, public key, message, a zero counter
+    let mut a = [0u64; 25];
+    for (l, b) in a[2..10].iter_mut().zip(public.chunks_exact(8).chain(msg.chunks_exact(8))) {
+        *l = u64::from_le_bytes(b.try_into().unwrap());
+    }
+    a[10] = 1 << 32;
+    a[RATE - 1] = LAST;
+    let mut from = 0u32;
+    loop {
+        let mut found = None;
+        permutations(
+            k,
+            BATCH,
+            4,
+            |i| {
+                let mut a = a;
+                [a[0], a[1]] = nth(from + i as u32);
+                a
+            },
+            |i, s| {
+                // its last bytes are the middle tree; the rest of the leaf's number is another hash
+                let last = (s[3] >> 48) as u32;
+                if found.is_none() && middle((last & 3) << 8 | last >> 8) {
+                    let r = bytes(nth(from + i as u32));
+                    if ours(digest(&r, public, msg).0) {
+                        found = Some(r);
+                    }
+                }
+            },
+        );
+        if found.is_some() {
+            return found;
+        }
+        from = from.checked_add(BATCH as u32)?;
+        if !progress(0) {
+            return None;
+        }
+    }
+}
+
 /// The lowest counter with which one-time key `enc` can sign `m`, and the digits it then has.
 fn counter(th: &Th, enc: Adrs, m: Node, k: &mut dyn Keccak, progress: Progress) -> Option<(u32, [u8; CHAINS])> {
     let mut first = 0u32;
@@ -648,10 +804,10 @@ impl SecretKey {
         let th = Th(key.core.pk_seed);
         for i in 0..TOP_NODES {
             let ots = Ots { layer: 2, tree: 0, leaf: 0 };
-            let first = (i as u32) << CACHE_HEIGHT;
-            key.top[i] = key.core.ots_tree(&th, ots, CACHE_HEIGHT, first, &mut [], k, progress, |_, _| {})?;
+            let first = (i as u32) << KEPT_HEIGHT;
+            key.top[i] = key.core.ots_tree(&th, ots, KEPT_HEIGHT, first, &mut [], k, progress, |_, _| {})?;
         }
-        key.pk_root = key.top_rest(&th, 0, &mut []);
+        key.pk_root = key.root();
         Some(key)
     }
 
@@ -662,7 +818,7 @@ impl SecretKey {
         for (n, b) in key.top.iter_mut().zip(cache.chunks_exact(16)) {
             *n = node(b);
         }
-        key.pk_root = key.top_rest(&Th(key.core.pk_seed), 0, &mut []);
+        key.pk_root = key.root();
         key
     }
 
@@ -679,19 +835,8 @@ impl SecretKey {
         out
     }
 
-    /// The top tree above the cached nodes: the root, and the siblings of cached node `open`.
-    fn top_rest(&self, th: &Th, open: u32, path: &mut [Node]) -> Node {
-        let adrs = Adrs::new(2, 0, TREE, 0);
-        tree(
-            TOP - CACHE_HEIGHT,
-            0,
-            open,
-            path,
-            |i| Some(self.top[i as usize]),
-            |z, j, l, r| hash(th.two(adrs.at((z + CACHE_HEIGHT) as u32, j), l, r)),
-        )
-        .unwrap_or([0; 2])
-    }
+    /// The top tree's root, from the cached nodes.
+    fn root(&self) -> Node { kept_rest(&Th(self.core.pk_seed), Ots { layer: 2, tree: 0, leaf: 0 }, &self.top, 0, &mut []) }
 
     /// Signs `msg` ([`SIGN_WORK`]). `None` if `progress` stopped it, or the key's cached nodes
     /// don't match its seed.
@@ -702,42 +847,27 @@ impl SecretKey {
         k: &mut dyn Keccak,
         progress: Progress,
     ) -> Option<()> {
-        let th = Th(self.core.pk_seed);
-        let public = self.public();
-        let r = self.core.randomizer(msg);
-        let (idx, leaves) = digest(&r, &public, msg);
+        self.sign_with(&self.core.randomizer(msg), msg, sig, k, progress)
+    }
+
+    /// Signs `msg` with that randomizer.
+    fn sign_with(
+        &self,
+        r: &[u8; 16],
+        msg: &[u8; MESSAGE_LEN],
+        sig: &mut [u8; SIG_LEN],
+        k: &mut dyn Keccak,
+        progress: Progress,
+    ) -> Option<()> {
+        let th = &Th(self.core.pk_seed);
+        let (idx, leaves) = digest(r, &self.public(), msg);
         let mut out = Out(sig);
-        out.put(&r);
-        let mut m = self.core.fors(&th, idx, &leaves, &mut out, k, progress)?;
-        for layer in 0..3 {
-            let ots = Ots::above(layer, idx);
-            let (counter, x) = counter(&th, ots.adrs(WOTS_ENC), m, k, progress)?;
-            let mut y = [[0u64; 2]; CHAINS];
-            let mut path = [[0u64; 2]; TOP];
-            let mut leaf = [0; 2];
-            let seen = |i: u32, n: Node| {
-                if i == ots.leaf {
-                    leaf = n;
-                }
-            };
-            if layer < 2 {
-                m = self.core.ots_tree(&th, ots, LOWER, 0, &mut path, k, progress, seen)?;
-            } else {
-                let part = ots.leaf >> CACHE_HEIGHT;
-                let (low, high) = path.split_at_mut(CACHE_HEIGHT);
-                if self.core.ots_tree(&th, ots, CACHE_HEIGHT, part << CACHE_HEIGHT, low, k, progress, seen)?
-                    != self.top[part as usize]
-                {
-                    return None;
-                }
-                self.top_rest(&th, part, high);
-            }
-            // the leaf that signs is made twice: a difference is a fault
-            if self.core.leaf(&th, ots, k, Some((&x, &mut y))) != leaf {
-                return None;
-            }
-            out.layer(counter, &y, &path[..LAYER_HEIGHT[layer]]);
+        out.put(r);
+        let mut m = self.core.fors(th, idx, &leaves, &mut out, k, progress)?;
+        for layer in 0..2 {
+            m = self.core.sign_whole(th, Ots::above(layer, idx), m, &mut out, k, progress)?;
         }
+        self.core.sign_kept(th, Ots::above(2, idx), &self.top, m, &mut out, k, progress)?;
         Some(())
     }
 }
