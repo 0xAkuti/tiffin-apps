@@ -12,19 +12,16 @@
 //! are done hundreds at a time, so that hardware can ([`keccak::Keccak`]).
 //!
 //! [`SecretKey`] is the reference: EthLib's keys and signatures, byte for byte. [`Ahead`] does half of
-//! its signatures' work before the message is known. [`FastKey`] makes signatures every verifier takes with a
-//! third of the work, for fewer of them ([`FAST_LIMIT`]).
+//! its signatures' work before the message is known.
 
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
 mod ahead;
-mod fast;
 pub mod keccak;
 
 pub use ahead::{AHEAD, Ahead};
-pub use fast::{FAST_CACHE_LEN, FAST_KEYGEN_WORK, FAST_LIMIT, FAST_SIGN_WORK, FastKey};
 use keccak::{JOBS, Keccak, LAST, RATE, State, f1600, f1600_16, keccak256, set_head};
 pub use keccak::{BATCH, Soft};
 use alloc::vec;
@@ -322,34 +319,11 @@ impl Out<'_> {
     }
 }
 
-/// How the many secret values are made from the seed.
-#[derive(Clone, Copy)]
-enum Secrets {
-    /// Each is a hash, as in the reference.
-    One,
-    /// Eight from each hash: its first 128 bytes (the rate is 136).
-    Eight,
-}
-
-impl Secrets {
-    /// About how many permutations `hashes` hashes and `secrets` secret values take.
-    const fn cost(self, hashes: u32, secrets: u32) -> u32 {
-        match self {
-            Secrets::One => hashes + secrets,
-            Secrets::Eight => hashes + secrets / EIGHT as u32,
-        }
-    }
-}
-
-/// Secret values from one hash of [`Secrets::Eight`].
-const EIGHT: usize = 8;
-
 /// The secret part of a key, and what is made from it.
 struct Core {
     seed: [Node; 2],
     prf: [u8; 32],
     pk_seed: Node,
-    secrets: Secrets,
 }
 
 impl Drop for Core {
@@ -360,52 +334,26 @@ impl Drop for Core {
 }
 
 impl Core {
-    fn new(seed: &[u8; SEED_LEN], secrets: Secrets) -> Self {
+    fn new(seed: &[u8; SEED_LEN]) -> Self {
         let mut s = keccak256(&[TAG, seed, &[0]]);
         let core = Core {
             seed: [node(&seed[..16]), node(&seed[16..])],
             prf: keccak256(&[TAG, seed, &[1]]),
             pk_seed: node(&s[..16]),
-            secrets,
         };
         s.zeroize();
         core
     }
 
-    /// The secret values `first..first + out.len()` (multiples of 8) at address `at(i)`.
+    /// The secret values `first..first + out.len()` at address `at(i)`.
     fn secrets(&self, th: &Th, k: &mut dyn Keccak, first: u32, at: impl Fn(u32) -> Adrs, out: &mut [Node]) {
-        let state = |i: u32| th.two(at(i), self.seed[0], self.seed[1]);
-        match self.secrets {
-            Secrets::One => hashes(k, out.len(), |i| state(first + i as u32), |i, n| out[i] = n),
-            Secrets::Eight => {
-                let from = first / EIGHT as u32;
-                permutations(
-                    k,
-                    out.len() / EIGHT,
-                    2 * EIGHT,
-                    |i| state(from + i as u32),
-                    |i, s| {
-                        for j in 0..EIGHT {
-                            out[i * EIGHT + j] = [s[2 * j], s[2 * j + 1]];
-                        }
-                    },
-                );
-            }
-        }
+        hashes(k, out.len(), |i| th.two(at(first + i as u32), self.seed[0], self.seed[1]), |i, n| out[i] = n);
     }
 
     /// The randomizer of a message's signature (the reference's).
     fn randomizer(&self, msg: &[u8; MESSAGE_LEN]) -> [u8; 16] {
         let h = keccak256(&[&self.prf, &bytes(self.pk_seed), &[0, TAG.len() as u8], TAG, msg]);
         h[..16].try_into().unwrap()
-    }
-
-    /// Secret values `first..first + out.len()` (multiples of 8, any number of them) at address `at(i)`,
-    /// with [`Secrets::Eight`].
-    fn eights(&self, th: &Th, k: &mut dyn Keccak, first: u32, at: impl Fn(u32) -> Adrs, out: &mut [Node]) {
-        for (i, part) in out.chunks_mut(BATCH * EIGHT).enumerate() {
-            self.secrets(th, k, first + (i * BATCH * EIGHT) as u32, &at, part);
-        }
     }
 
     /// The public leaves of the one-time keys from `ots` on, at most [`GROUP`].
@@ -416,32 +364,14 @@ impl Core {
         let (prf, hash) = (Adrs::new(ots.layer, ots.tree, WOTS_PRF, 0), Adrs::new(ots.layer, ots.tree, WOTS_HASH, 0));
         let hashes: [State; 3] = core::array::from_fn(|s| th.one(hash.at(0, s as u32), [0; 2]));
         let own = |i: usize| [pair(0, key(i / CHAINS).leaf), pair((i % CHAINS) as u32, 0)];
-        match self.secrets {
-            Secrets::One => {
-                let (head, jobs) = k.chains();
-                let [a, b, c] = hashes;
-                set_head(head, &[th.two(prf, self.seed[0], self.seed[1]), a, b, c]);
-                for (i, job) in jobs[..n].iter_mut().enumerate() {
-                    let [x, y] = own(i);
-                    *job = [x, y, 0, 0, 0, 0];
-                }
-                k.run(n, 4);
-            }
-            Secrets::Eight => {
-                let mut v = vec![[0u64; 2]; n];
-                let per = CHAINS / EIGHT;
-                // a key's secrets are numbered from 0, so its hashes are, too
-                self.eights(th, k, 0, |i| key(i as usize / per).adrs(WOTS_PRF).at(i % per as u32, 0), &mut v);
-                let (head, jobs) = k.chains();
-                set_head(head, &hashes);
-                for (i, (job, n)) in jobs.iter_mut().zip(&v).enumerate() {
-                    let [x, y] = own(i);
-                    *job = [x, y, n[0], n[1], 0, 0];
-                }
-                v.zeroize();
-                k.run(n, 3);
-            }
+        let (head, jobs) = k.chains();
+        let [a, b, c] = hashes;
+        set_head(head, &[th.two(prf, self.seed[0], self.seed[1]), a, b, c]);
+        for (i, job) in jobs[..n].iter_mut().enumerate() {
+            let [x, y] = own(i);
+            *job = [x, y, 0, 0, 0, 0];
         }
+        k.run(n, 4);
         let (_, jobs) = k.chains();
         for (l, (leaf, ends)) in out.iter_mut().zip(jobs.chunks_exact(CHAINS)).enumerate() {
             *leaf = th.many(key(l).adrs(WOTS_PK), ends.iter().map(|j| [j[0], j[1]]));
@@ -464,7 +394,6 @@ impl Core {
     ) -> Option<Node> {
         let adrs = Adrs::new(ots.layer, ots.tree, TREE, 0);
         let mut some = [[0u64; 2]; GROUP];
-        let cost = self.secrets.cost(CHAINS as u32 * CHAIN_MAX + 8, CHAINS as u32);
         tree(
             height,
             first,
@@ -475,7 +404,7 @@ impl Core {
                 if i == 0 {
                     let n = GROUP.min(1 << height);
                     self.leaves(th, Ots { leaf, ..ots }, k, &mut some[..n]);
-                    if !progress(n as u32 * cost) {
+                    if !progress(n as u32 * LEAF_COST) {
                         return None;
                     }
                 }
@@ -610,10 +539,6 @@ impl Core {
         // of each tree: the opened secret value, then the siblings on the way up
         let mut opened = vec![[[0u64; 2]; 1 + FORS_HEIGHT]; FORS_TREES];
         let mut nodes = vec![[0u64; 2]; FORS_TREES * FORS_NODES];
-        let mut v = match self.secrets {
-            Secrets::One => vec![],
-            Secrets::Eight => vec![[0u64; 2]; PART],
-        };
         for part in 0..FORS_TREES << (FORS_HEIGHT - PART_HEIGHT) {
             let first = part << PART_HEIGHT;
             let tree = part >> (FORS_HEIGHT - PART_HEIGHT);
@@ -621,31 +546,15 @@ impl Core {
             let here = Some(open[tree]).filter(|o| o >> PART_HEIGHT == part);
             let leaf = th.one(adrs.at(0, 0), [0; 2]);
             let at = |z: usize, i: usize| pair(z as u32, ((first >> z) + i) as u32);
-            match self.secrets {
-                Secrets::One => {
-                    if let Some(o) = here {
-                        opened[tree][0] = hash(th.two(prf.at(0, o as u32), self.seed[0], self.seed[1]));
-                    }
-                    let (head, jobs) = k.chains();
-                    set_head(head, &[th.two(prf, self.seed[0], self.seed[1]), leaf]);
-                    for (i, job) in jobs[..PART].iter_mut().enumerate() {
-                        *job = [0, at(0, i), 0, 0, 0, 0];
-                    }
-                    k.run(PART, 2);
-                }
-                Secrets::Eight => {
-                    self.eights(th, k, first as u32, |i| prf.at(0, i), &mut v);
-                    if let Some(o) = here {
-                        opened[tree][0] = v[o - first];
-                    }
-                    let (head, jobs) = k.chains();
-                    set_head(head, &[leaf]);
-                    for (i, (job, n)) in jobs.iter_mut().zip(&v).enumerate() {
-                        *job = [0, at(0, i), n[0], n[1], 0, 0];
-                    }
-                    k.run(PART, 1);
-                }
+            if let Some(o) = here {
+                opened[tree][0] = hash(th.two(prf.at(0, o as u32), self.seed[0], self.seed[1]));
             }
+            let (head, jobs) = k.chains();
+            set_head(head, &[th.two(prf, self.seed[0], self.seed[1]), leaf]);
+            for (i, job) in jobs[..PART].iter_mut().enumerate() {
+                *job = [0, at(0, i), 0, 0, 0, 0];
+            }
+            k.run(PART, 2);
             let (head, _) = k.chains();
             set_head(head, &[th.two(adrs, [0; 2], [0; 2])]);
             for z in 0..FORS_LOW {
@@ -666,11 +575,10 @@ impl Core {
             for (n, j) in nodes[first >> FORS_LOW..].iter_mut().zip(&jobs[..PART >> FORS_LOW]) {
                 *n = [j[0], j[1]];
             }
-            if !progress(self.secrets.cost(2 << PART_HEIGHT, 1 << PART_HEIGHT)) {
+            if !progress(3 << PART_HEIGHT) {
                 return None;
             }
         }
-        v.zeroize();
         for z in FORS_LOW..FORS_HEIGHT {
             for (o, open) in opened.iter_mut().zip(&open) {
                 o[1 + z] = nodes[(open >> z) ^ 1];
@@ -795,7 +703,7 @@ pub struct SecretKey {
 
 impl SecretKey {
     fn expand(seed: &[u8; SEED_LEN]) -> Self {
-        SecretKey { core: Core::new(seed, Secrets::One), pk_root: [0; 2], top: [[0; 2]; TOP_NODES] }
+        SecretKey { core: Core::new(seed), pk_root: [0; 2], top: [[0; 2]; TOP_NODES] }
     }
 
     /// Makes the key of `seed`: the whole top tree ([`KEYGEN_WORK`]).

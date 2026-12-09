@@ -6,7 +6,7 @@
 //! don't depend on the message. So the signer makes some ([`AHEAD`]) lower trees and what is above them
 //! while it has nothing else to do, and then tries R after R until a leaf of one of them is picked.
 //!
-//! Unlike the [`FastKey`](crate::FastKey), this takes nothing from the key's 2^30 signatures, because of two rules:
+//! This takes nothing from the key's 2^30 signatures, because of two rules:
 //! - Which tree is prepared is chosen at random, all 2^18 alike, before the message is known.
 //! - It signs once, at most: it is gone as soon as an R is found for it, whether or not the signature is handed out.
 //!
