@@ -24,8 +24,8 @@
 //! The post-quantum key (`ssh-mldsa44-ed25519`, ML-DSA-44 + Ed25519, libs/tiffin-ssh-pq) has two
 //! seeds of its own from the same agreement, so it is a key apart from the Ed25519 one. Its
 //! signature doesn't fit in one frame (2048 bytes), so it comes in two parts. ML-DSA signs with
-//! randomness from the key service (hedged). The key is made from its seeds for each use, in a
-//! thread with a stack big enough for it, so the app holds only its public key in between.
+//! randomness from the key service (hedged). The key (about 4 KB) is made from its seeds the first
+//! time it is needed and kept; making it and signing run in a thread with a stack of their own.
 //!
 //! A hold of the touch pad instead of a tap opens a 5-minute window in which signatures need
 //! no touch (a rebase that signs 30 commits); `tiffin lock` or a touch of PC1 while nothing waits
@@ -35,6 +35,7 @@ use std::sync::OnceLock;
 
 use ed25519_dalek::{Signer, SigningKey};
 use tiffin_app::{App, Approval, HidError};
+use tiffin_ssh_pq::mldsa::Cpu;
 use tiffin_ssh_pq::SIG_LEN;
 use zeroize::Zeroizing;
 
@@ -80,26 +81,18 @@ fn pq_seeds(app: &App) -> Option<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
     Some((seed(app, PQ_MLDSA_INFO)?, seed(app, PQ_ED25519_INFO)?))
 }
 
-/// Stack for the post-quantum work: signing took more than 160 KB of stack on the board (128 KB
-/// on x86-64), more than the main thread has. Only the pages used count against the app's RAM
-/// (about 172 KB at a signature); the thread ends after each use, and its stack is freed. An
-/// overflow isn't caught cleanly (it crashes the app without a message), so keep room.
-const PQ_STACK: usize = 256 * 1024;
+/// Stack for the post-quantum work: making the key and signing take about 56 KiB of stack on
+/// x86-64, more than the main thread may have left. Only the pages used count against the app's
+/// RAM, and the thread ends after each use. An overflow isn't caught cleanly (it crashes the app
+/// without a message), so keep room.
+const PQ_STACK: usize = 128 * 1024;
 
-/// Runs `f` with the post-quantum key, made from its seeds in a thread of its own.
-fn with_pq_key<T: Send + 'static>(
-    seeds: (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>),
-    f: impl FnOnce(&tiffin_ssh_pq::Key) -> T + Send + 'static,
-) -> Option<T> {
-    let worker = std::thread::Builder::new().stack_size(PQ_STACK).spawn(move || {
-        let k = tiffin_ssh_pq::Key::from_seeds(&seeds.0, &seeds.1);
-        drop(seeds);
-        f(&k)
-    });
-    match worker.map(|w| w.join()) {
+/// Runs `f` in a thread of its own, with [`PQ_STACK`].
+fn on_pq_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    match std::thread::Builder::new().stack_size(PQ_STACK).spawn(f).map(|w| w.join()) {
         Ok(Ok(t)) => Some(t),
         Ok(Err(_)) => {
-            log::error!("the post-quantum key's thread failed");
+            log::error!("the post-quantum thread failed");
             None
         }
         Err(e) => {
@@ -109,14 +102,17 @@ fn with_pq_key<T: Send + 'static>(
     }
 }
 
-/// The post-quantum public key, worked out the first time it is asked for.
-fn pq_public(app: &App) -> Option<&'static [u8; tiffin_ssh_pq::PK_LEN]> {
-    static PUBLIC: OnceLock<Box<[u8; tiffin_ssh_pq::PK_LEN]>> = OnceLock::new();
-    if let Some(p) = PUBLIC.get() {
-        return Some(p);
+/// The post-quantum key (about 4 KB), made from its seeds the first time it is needed.
+fn pq_key(app: &App) -> Option<&'static tiffin_ssh_pq::Key> {
+    static KEY: OnceLock<Box<tiffin_ssh_pq::Key>> = OnceLock::new();
+    if let Some(k) = KEY.get() {
+        return Some(k);
     }
-    let p = with_pq_key(pq_seeds(app)?, |k| Box::new(*k.public()))?;
-    Some(PUBLIC.get_or_init(|| p))
+    let seeds = pq_seeds(app)?;
+    let t = std::time::Instant::now();
+    let k = on_pq_thread(move || Box::new(tiffin_ssh_pq::Key::from_seeds(&seeds.0, &seeds.1, &mut Cpu)))?;
+    log::info!("post-quantum key made in {} ms", t.elapsed().as_millis());
+    Some(KEY.get_or_init(|| k))
 }
 
 /// Waits for a touch (or the open window): how it was approved and the seconds left, or the
@@ -158,7 +154,7 @@ impl Ssh {
                 let public = if op == 1 {
                     key(app).map(|k| k.verifying_key().as_bytes().to_vec())
                 } else {
-                    pq_public(app).map(|p| p.to_vec())
+                    pq_key(app).map(|k| k.public().to_vec())
                 };
                 match public {
                     Some(p) => [&[OK][..], &p, &id].concat(),
@@ -174,7 +170,7 @@ impl Ssh {
             }
             4 if !data.is_empty() && data.len() <= MAX_DATA => {
                 self.pq_sig = None;
-                let Some(seeds) = pq_seeds(app) else { return vec![NO_KEY] };
+                let Some(k) = pq_key(app) else { return vec![NO_KEY] };
                 let (how, secs) = match approve(app) {
                     Ok(a) => a,
                     Err(status) => return vec![status],
@@ -184,13 +180,16 @@ impl Ssh {
                     [0; 32]
                 });
                 let data = data.to_vec();
-                let Some(sig) = with_pq_key(seeds, move |k| {
+                let t = std::time::Instant::now();
+                let Some((sig, attempts)) = on_pq_thread(move || {
                     let mut sig = Box::new([0u8; SIG_LEN]);
-                    k.sign(&data, &rnd, &mut sig);
-                    sig
+                    let attempts = k.sign(&data, &rnd, &mut Cpu, &mut sig);
+                    (sig, attempts)
                 }) else {
                     return vec![NO_KEY];
                 };
+                log::info!("post-quantum signature in {} ms ({} attempts)", t.elapsed().as_millis(), attempts);
+
                 let reply = [&[OK, how][..], &secs.to_le_bytes(), &sig[..PART]].concat();
                 self.pq_sig = Some(sig);
                 reply
