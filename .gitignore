@@ -1,2 +1,4 @@
 /target
 *.key
+# core dumps (the stack-size test overflows on purpose)
+core.[0-9]*
