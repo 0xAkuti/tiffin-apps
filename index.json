@@ -50,7 +50,7 @@
     },
     {
       "app_id": "io.github.0xakuti.tiffin.ssh",
-      "description": "An Ed25519 SSH key that never leaves the device; every signature needs a touch",
+      "description": "An Ed25519 and a post-quantum (ssh-mldsa44-ed25519) SSH key that never leave the device; every signature needs a touch",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
       "developer_name": "akuti",
       "developer_url": "https://github.com/0xAkuti",

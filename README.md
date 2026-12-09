@@ -8,7 +8,7 @@ repository is also the example of how an app repository is laid out.
 | [age](apps/age) | `io.github.0xakuti.tiffin.age` | decrypts [age](https://age-encryption.org) files with a key that never leaves the device | `age -d -i tiffin.txt` with `age-plugin-tiffin` |
 | [totp](apps/totp) | `io.github.0xakuti.tiffin.totp` | one-time login codes; accounts stay on the device, each code needs a touch | `tiffin totp ...` (declared commands) |
 | [fido](apps/fido) | `io.github.0xakuti.tiffin.fido` | a FIDO2 security key with passkeys, confirmed with a touch | a web browser |
-| [ssh](apps/ssh) | `io.github.0xakuti.tiffin.ssh` | an Ed25519 SSH key that never leaves the device; each signature needs a touch | `tiffin ssh-agent` |
+| [ssh](apps/ssh) | `io.github.0xakuti.tiffin.ssh` | an Ed25519 and a post-quantum (`ssh-mldsa44-ed25519`) SSH key that never leave the device; each signature needs a touch | `tiffin ssh-agent` |
 | [eth](apps/eth) | `io.github.0xakuti.tiffin.eth` | the recovery phrase's Ethereum accounts; wallets use the Dabao as a Ledger | MetaMask, Rabby, Foundry; `tiffin eth accounts` |
 | [ethpq](apps/ethpq) | `io.github.0xakuti.tiffin.ethpq` | a post-quantum key for an Ethereum smart account (leanSPHINCS, EIP-8141); each signature needs a touch | `tiffin ethpq` |
 | [nostr](apps/nostr) | `io.github.0xakuti.tiffin.nostr` | the recovery phrase's Nostr key (NIP-06): signs events and does NIP-44 with a touch | the web app's remote signer, `tiffin nostr` |
