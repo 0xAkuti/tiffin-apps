@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-ethpq"
-version = "1.4.1"
+version = "1.5.0"
 description = "A post-quantum key for an Ethereum smart account: leanSPHINCS signatures (EIP-8141), each with a touch"
 edition.workspace = true
 license.workspace = true
@@ -19,4 +19,4 @@ title = "Ethereum PQ"
 developer = "akuti"
 about = "A post-quantum key for an Ethereum account. It signs with hashes only (leanSPHINCS), with a touch each time. For test networks."
 permissions = ["keys", "storage", "usb-frames", "user-presence"]
-ram = "208K"
+ram = "192K"
