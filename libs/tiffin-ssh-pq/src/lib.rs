@@ -16,8 +16,9 @@
 
 #![no_std]
 
-use ed25519_dalek::Signer;
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature, VerifyingKey};
+use ed25519_dalek::Signer as _;
+use fips204::ml_dsa_44;
+use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
 use sha2::{Digest, Sha512};
 
 /// SSH's name for the key and signature type.
@@ -49,7 +50,7 @@ fn m_prime_into(msg: &[u8], ctx: &[u8], out: &mut [u8]) -> usize {
 
 /// An `ssh-mldsa44-ed25519` signing key.
 pub struct Key {
-    mldsa: ExpandedSigningKey<MlDsa44>,
+    mldsa: ml_dsa_44::PrivateKey,
     ed25519: ed25519_dalek::SigningKey,
     public: [u8; PK_LEN],
 }
@@ -57,10 +58,10 @@ pub struct Key {
 impl Key {
     /// The key for an ML-DSA-44 seed (FIPS 204 KeyGen_internal) and an Ed25519 seed (RFC 8032).
     pub fn from_seeds(mldsa_seed: &[u8; 32], ed25519_seed: &[u8; 32]) -> Self {
-        let mldsa = ExpandedSigningKey::<MlDsa44>::from_seed(&(*mldsa_seed).into());
+        let (pk, mldsa) = ml_dsa_44::KG::keygen_from_seed(mldsa_seed);
         let ed25519 = ed25519_dalek::SigningKey::from_bytes(ed25519_seed);
         let mut public = [0u8; PK_LEN];
-        public[..MLDSA_PK_LEN].copy_from_slice(&mldsa.verifying_key().encode());
+        public[..MLDSA_PK_LEN].copy_from_slice(&pk.into_bytes());
         public[MLDSA_PK_LEN..].copy_from_slice(ed25519.verifying_key().as_bytes());
         Key { mldsa, ed25519, public }
     }
@@ -82,9 +83,9 @@ impl Key {
         let mut buf = [0u8; 32 + 30 + 1 + 255 + 64];
         let n = m_prime_into(msg, ctx, &mut buf);
         let mp = &buf[..n];
-        // ML-DSA.Sign(sk, M', ctx = label): Sign_internal over 0 || len(label) || label || M'
-        let s = self.mldsa.sign_internal(&[&[0, LABEL.len() as u8], LABEL, mp], &(*rnd).into());
-        sig[..MLDSA_SIG_LEN].copy_from_slice(&s.encode());
+        // ML-DSA.Sign(sk, M', ctx = label), hedged with rnd
+        let s = self.mldsa.try_sign_with_seed(rnd, mp, LABEL).expect("a fixed rng doesn't fail");
+        sig[..MLDSA_SIG_LEN].copy_from_slice(&s);
         sig[MLDSA_SIG_LEN..].copy_from_slice(&self.ed25519.sign(mp).to_bytes());
     }
 }
@@ -102,11 +103,8 @@ pub fn verify_with_context(public: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) ->
     let mut buf = [0u8; 32 + 30 + 1 + 255 + 64];
     let n = m_prime_into(msg, ctx, &mut buf);
     let mp = &buf[..n];
-    let Ok(vk) = EncodedVerifyingKey::<MlDsa44>::try_from(&public[..MLDSA_PK_LEN]) else { return false };
-    let vk = VerifyingKey::<MlDsa44>::decode(&vk);
-    let Ok(es) = EncodedSignature::<MlDsa44>::try_from(&sig[..MLDSA_SIG_LEN]) else { return false };
-    let Some(s) = Signature::<MlDsa44>::decode(&es) else { return false };
-    if !vk.verify_with_context(mp, LABEL, &s) {
+    let Ok(vk) = ml_dsa_44::PublicKey::try_from_bytes(public[..MLDSA_PK_LEN].try_into().unwrap()) else { return false };
+    if !vk.verify(mp, sig[..MLDSA_SIG_LEN].try_into().unwrap(), LABEL) {
         return false;
     }
     let Ok(ek) = ed25519_dalek::VerifyingKey::from_bytes(public[MLDSA_PK_LEN..].try_into().unwrap()) else {
