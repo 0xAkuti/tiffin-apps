@@ -5,8 +5,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Library tests (RFC 4226/6238, BIP340, NIP-06, NIP-44 and leanSPHINCS vectors; age, CTAP, Ledger, passwords and games)
-        run: cargo test --locked -p tiffin-otp -p tiffin-age-api -p tiffin-ctap -p tiffin-ledger-eth -p tiffin-nostr-core -p tiffin-passwords-core -p tiffin-fair -p tiffin-leansphincs
+      - name: Library tests (RFC 4226/6238, BIP340, NIP-06, NIP-44 and leanSPHINCS vectors, the ML-DSA-44+Ed25519 composite vector; age, CTAP, Ledger, passwords and games)
+        run: cargo test --locked -p tiffin-otp -p tiffin-age-api -p tiffin-ctap -p tiffin-ledger-eth -p tiffin-nostr-core -p tiffin-passwords-core -p tiffin-fair -p tiffin-leansphincs -p tiffin-ssh-pq
       - name: Install cargo-tiffin and the Xous toolchain
         run: |
           cargo install --locked --git https://github.com/0xAkuti/tiffin-sdk cargo-tiffin
