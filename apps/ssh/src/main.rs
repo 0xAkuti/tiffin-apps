@@ -24,7 +24,8 @@
 //! The post-quantum key (`ssh-mldsa44-ed25519`, ML-DSA-44 + Ed25519, libs/tiffin-ssh-pq) has two
 //! seeds of its own from the same agreement, so it is a key apart from the Ed25519 one. Its
 //! signature doesn't fit in one frame (2048 bytes), so it comes in two parts. ML-DSA signs with
-//! randomness from the key service (hedged).
+//! randomness from the key service (hedged). The key is made from its seeds for each use, in a
+//! thread with a stack big enough for it, so the app holds only its public key in between.
 //!
 //! A hold of the touch pad instead of a tap opens a 5-minute window in which signatures need
 //! no touch (a rebase that signs 30 commits); `tiffin lock` or a touch of PC1 while nothing waits
@@ -74,14 +75,48 @@ fn key(app: &App) -> Option<&'static SigningKey> {
     Some(KEY.get_or_init(|| k))
 }
 
-/// The post-quantum key, made the first time it is asked for (it takes about 30 KB).
-fn pq_key(app: &App) -> Option<&'static tiffin_ssh_pq::Key> {
-    static KEY: OnceLock<tiffin_ssh_pq::Key> = OnceLock::new();
-    if let Some(k) = KEY.get() {
-        return Some(k);
+/// The post-quantum key's seeds.
+fn pq_seeds(app: &App) -> Option<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+    Some((seed(app, PQ_MLDSA_INFO)?, seed(app, PQ_ED25519_INFO)?))
+}
+
+/// Stack for the post-quantum work: signing took more than 160 KB of stack on the board (128 KB
+/// on x86-64), more than the main thread has. Only the pages used count against the app's RAM
+/// (about 172 KB at a signature); the thread ends after each use, and its stack is freed. An
+/// overflow isn't caught cleanly (it crashes the app without a message), so keep room.
+const PQ_STACK: usize = 256 * 1024;
+
+/// Runs `f` with the post-quantum key, made from its seeds in a thread of its own.
+fn with_pq_key<T: Send + 'static>(
+    seeds: (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>),
+    f: impl FnOnce(&tiffin_ssh_pq::Key) -> T + Send + 'static,
+) -> Option<T> {
+    let worker = std::thread::Builder::new().stack_size(PQ_STACK).spawn(move || {
+        let k = tiffin_ssh_pq::Key::from_seeds(&seeds.0, &seeds.1);
+        drop(seeds);
+        f(&k)
+    });
+    match worker.map(|w| w.join()) {
+        Ok(Ok(t)) => Some(t),
+        Ok(Err(_)) => {
+            log::error!("the post-quantum key's thread failed");
+            None
+        }
+        Err(e) => {
+            log::error!("no thread for the post-quantum key: {:?}", e);
+            None
+        }
     }
-    let k = tiffin_ssh_pq::Key::from_seeds(&*seed(app, PQ_MLDSA_INFO)?, &*seed(app, PQ_ED25519_INFO)?);
-    Some(KEY.get_or_init(|| k))
+}
+
+/// The post-quantum public key, worked out the first time it is asked for.
+fn pq_public(app: &App) -> Option<&'static [u8; tiffin_ssh_pq::PK_LEN]> {
+    static PUBLIC: OnceLock<Box<[u8; tiffin_ssh_pq::PK_LEN]>> = OnceLock::new();
+    if let Some(p) = PUBLIC.get() {
+        return Some(p);
+    }
+    let p = with_pq_key(pq_seeds(app)?, |k| Box::new(*k.public()))?;
+    Some(PUBLIC.get_or_init(|| p))
 }
 
 /// Waits for a touch (or the open window): how it was approved and the seconds left, or the
@@ -123,7 +158,7 @@ impl Ssh {
                 let public = if op == 1 {
                     key(app).map(|k| k.verifying_key().as_bytes().to_vec())
                 } else {
-                    pq_key(app).map(|k| k.public().to_vec())
+                    pq_public(app).map(|p| p.to_vec())
                 };
                 match public {
                     Some(p) => [&[OK][..], &p, &id].concat(),
@@ -139,7 +174,7 @@ impl Ssh {
             }
             4 if !data.is_empty() && data.len() <= MAX_DATA => {
                 self.pq_sig = None;
-                let Some(k) = pq_key(app) else { return vec![NO_KEY] };
+                let Some(seeds) = pq_seeds(app) else { return vec![NO_KEY] };
                 let (how, secs) = match approve(app) {
                     Ok(a) => a,
                     Err(status) => return vec![status],
@@ -148,8 +183,14 @@ impl Ssh {
                     log::warn!("no randomness ({:?}): a deterministic ML-DSA signature", e);
                     [0; 32]
                 });
-                let mut sig = Box::new([0u8; SIG_LEN]);
-                k.sign(data, &rnd, &mut sig);
+                let data = data.to_vec();
+                let Some(sig) = with_pq_key(seeds, move |k| {
+                    let mut sig = Box::new([0u8; SIG_LEN]);
+                    k.sign(&data, &rnd, &mut sig);
+                    sig
+                }) else {
+                    return vec![NO_KEY];
+                };
                 let reply = [&[OK, how][..], &secs.to_le_bytes(), &sig[..PART]].concat();
                 self.pq_sig = Some(sig);
                 reply
@@ -168,6 +209,7 @@ impl Ssh {
 
 fn main() -> ! {
     let app = tiffin_app::init();
+    std::panic::set_hook(Box::new(|info| log::error!("panic: {}", info)));
     let mut ssh = Ssh::default();
     app.serve(|app, request| ssh.handle(app, request))
 }

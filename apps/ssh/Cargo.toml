@@ -22,4 +22,4 @@ title = "SSH key"
 developer = "akuti"
 about = "SSH keys that never leave the Dabao, one of them post-quantum: log in and sign with a touch."
 permissions = ["keys", "usb-frames", "user-presence"]
-ram = "192K"
+ram = "296K"
