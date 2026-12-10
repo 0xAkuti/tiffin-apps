@@ -1,0 +1,406 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The passwords app's page in Tiffin's web app (Tiffin docs/app-pages.md): logins on the Dabao,
+     each password shown or copied after a touch, new ones made by the Dabao's random number
+     generator (Tiffin docs/passwords.md). Icons: Lucide (ISC). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Passwords</title>
+<style>
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .bar .group-title { margin: 0 4px; }
+  .bar input { max-width: 320px; }
+  .initial { font-weight: 650; background: var(--brand-soft); color: var(--brand); }
+  .secret { font-size: 0.9rem; overflow-wrap: anywhere; user-select: all; }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 20px; text-align: center; color: var(--ink-3); }
+  .empty h2 { color: var(--ink); margin: 0; }
+  .empty p { margin: 0; }
+  .sheet { display: flex; flex-direction: column; gap: 14px; padding: 18px; margin-bottom: 14px; }
+  .sheet h2 { margin: 0; font-size: 1rem; }
+  .sheet .seg { align-self: flex-start; }
+  .sheet .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .len { display: flex; justify-content: space-between; }
+  input[type="range"] { accent-color: var(--brand); }
+  .checks { display: flex; gap: 18px; }
+  .checks label { display: flex; gap: 8px; align-items: center; }
+  .err { color: var(--danger); margin: 0; }
+  .made { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--r); background: var(--surface-2); }
+  .made code { flex: 1; overflow-wrap: anywhere; font-size: 0.95rem; }
+  .confirm { display: flex; align-items: center; gap: 8px; }
+  .sk { height: 112px; border-radius: var(--r-lg); background: var(--surface-2); }
+  .spinner {
+    width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong);
+    border-top-color: var(--ink-2); animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hint { margin: 10px 4px 0; }
+  svg { flex: none; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <h2 class="group-title" id="title">Logins</h2>
+  <input type="search" id="search" placeholder="Search" aria-label="Search logins" hidden>
+  <button class="btn primary" id="new"></button>
+</div>
+<div id="sheet" class="sheet card" hidden></div>
+<div id="error" class="callout danger" hidden></div>
+<div id="list"><div class="sk"></div></div>
+<p class="faint small hint">Logins are kept on the Dabao and never on this computer. Hold PB1 for 2 seconds to show passwords without a touch for 5 minutes.</p>
+
+<script>
+(() => {
+  const LOWER = 1, UPPER = 2, DIGITS = 4, SYMBOLS = 8;
+  const MAX_NAME = 24, MAX_USER = 40, MAX_PASSWORD = 64, MIN_LENGTH = 8;
+  const ERRORS = {
+    1: "The Dabao didn’t take that",
+    2: "A login with this name already exists",
+    3: "This login isn’t on the Dabao any more",
+    4: "No room for more logins",
+    5: "Nobody touched the Dabao",
+    6: "Set up your Dabao first",
+    7: "Refused on the Dabao",
+    8: "The Dabao is waiting for another touch",
+  };
+  const ICONS = {
+    plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+    "eye-off": '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    trash: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+    password: '<rect width="20" height="12" x="2" y="6" rx="2"/><path d="M12 12h.01"/><path d="M17 12h.01"/><path d="M7 12h.01"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  };
+  const icon = (name, size = 18) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const byteLength = (s) => enc.encode(s).length;
+
+  // --- the app's requests (tiffin-apps libs/tiffin-passwords-core) ---
+
+  const cat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) out.set(p, at), (at += p.length);
+    return out;
+  };
+  function text(s, min, max, what) {
+    const b = enc.encode(s);
+    if (b.length < min || b.length > max) throw new Error(`${what} is too ${b.length < min ? "short" : "long"}`);
+    return cat([b.length], b);
+  }
+  function texts(r, at) {
+    const out = [];
+    while (at < r.length) {
+      const n = r[at];
+      if (at + 1 + n > r.length) throw new Error("The passwords app answered something unexpected");
+      out.push(dec.decode(r.subarray(at + 1, at + 1 + n)));
+      at += 1 + n;
+    }
+    return out;
+  }
+  async function ask(payload, touch) {
+    const r = await tiffin.request(payload, touch ? { touch } : undefined);
+    if (!r.length) throw new Error("No answer from the passwords app");
+    if (r[0] !== 0) throw new Error(ERRORS[r[0]] ?? `The passwords app answered ${r[0]}`);
+    return r;
+  }
+  const pw = {
+    async list() {
+      const t = texts(await ask(Uint8Array.of(1)), 1);
+      const out = [];
+      for (let i = 0; i + 1 < t.length; i += 2) out.push({ name: t[i], user: t[i + 1] });
+      return out;
+    },
+    async add(name, user, how) {
+      const head = cat(text(name, 1, MAX_NAME, "The name"), text(user, 0, MAX_USER, "The username"));
+      if ("password" in how) text(how.password, 1, MAX_PASSWORD, "The password");
+      const tail = "password" in how ? cat([0, 0], enc.encode(how.password)) : Uint8Array.of(how.length, how.classes);
+      return texts(await ask(cat([2], head, tail)), 1)[0];
+    },
+    async show(name) {
+      const [user, password] = texts(await ask(cat([3], text(name, 1, MAX_NAME, "The name")), `Show ${name}`), 1);
+      return { user, password };
+    },
+    async remove(name) {
+      await ask(cat([4], text(name, 1, MAX_NAME, "The name")), `Remove ${name}`);
+    },
+  };
+
+  // --- the page ---
+
+  let logins = [];
+  let loaded = false;
+  let query = "";
+  let busy = "";
+  /** a shown password, by login name, until it hides again */
+  let shown = null;
+  let hideTimer;
+  /** the login asked about before it is removed */
+  let removing = null;
+  /** the new-login form, while it is open */
+  let form = null;
+
+  function showError(t) {
+    $("error").hidden = !t;
+    $("error").innerHTML = t ? `${icon("alert")}<span>${esc(t)}</span>` : "";
+  }
+  /** Something that went wrong with one action: for a moment, above the list. */
+  let flashTimer;
+  function flash(t) {
+    showError(t);
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => showError(""), 7000);
+  }
+
+  async function load() {
+    try {
+      logins = (await pw.list()).sort((a, b) => a.name.localeCompare(b.name));
+      showError("");
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      loaded = true;
+      draw();
+    }
+  }
+
+  function row(l) {
+    const open = shown?.name === l.name;
+    const n = esc(l.name);
+    if (removing === l.name)
+      return `<div class="row">
+        <span class="row-ico initial" aria-hidden="true">${esc(l.name.slice(0, 1).toUpperCase())}</span>
+        <span class="row-text"><span>Remove ${n}?</span><span class="sub">Its password is deleted from the Dabao.</span></span>
+        <span class="row-end confirm">
+          <button class="btn sm" data-act="keep">Cancel</button>
+          <button class="btn sm danger solid" data-act="remove" data-name="${n}">Remove</button>
+        </span></div>`;
+    return `<div class="row">
+      <span class="row-ico initial" aria-hidden="true">${esc(l.name.slice(0, 1).toUpperCase())}</span>
+      <span class="row-text"><span>${n}</span>${
+        open ? `<code class="secret">${esc(shown.password)}</code>` : l.user ? `<span class="sub">${esc(l.user)}</span>` : ""
+      }</span>
+      <span class="row-end">
+        ${busy === l.name ? '<span class="spinner" aria-label="Waiting for the Dabao"></span>' : ""}
+        <button class="btn sm icon" data-act="show" data-name="${n}" ${busy ? "disabled" : ""} aria-label="${open ? "Hide" : "Show"} ${n} password">${icon(open ? "eye-off" : "eye", 15)}</button>
+        <button class="btn sm icon" data-act="copy" data-name="${n}" ${busy ? "disabled" : ""} aria-label="Copy ${n} password">${icon("copy", 15)}</button>
+        ${l.user ? `<button class="btn sm icon" data-act="user" data-name="${n}" aria-label="Copy ${n} username">${icon("user", 15)}</button>` : ""}
+        <button class="btn sm icon" data-act="ask-remove" data-name="${n}" ${busy ? "disabled" : ""} aria-label="Remove ${n}">${icon("trash", 15)}</button>
+      </span></div>`;
+  }
+
+  function draw() {
+    $("new").innerHTML = `${icon("plus", 16)} New login`;
+    $("search").hidden = logins.length <= 4;
+    $("title").hidden = logins.length > 4;
+    if (!loaded) return;
+    if (!logins.length) {
+      $("list").innerHTML = `<div class="empty card">${icon("password", 28)}<h2>No logins yet</h2><p class="muted">Your Dabao makes strong passwords and keeps them.</p></div>`;
+      return;
+    }
+    const q = query.trim().toLowerCase();
+    const visible = q ? logins.filter((l) => (l.name + " " + l.user).toLowerCase().includes(q)) : logins;
+    $("list").innerHTML = `<div class="group">${
+      visible.length ? visible.map(row).join("") : '<div class="row"><span class="row-text muted">No matches</span></div>'
+    }</div>`;
+  }
+
+  const byName = (name) => logins.find((l) => l.name === name);
+
+  /** Asks the Dabao for a login's password: it waits for a touch, unless the app is unlocked. */
+  async function fetchPassword(l) {
+    busy = l.name;
+    draw();
+    try {
+      return (await pw.show(l.name)).password;
+    } catch (e) {
+      flash(e.message);
+      return null;
+    } finally {
+      busy = "";
+      draw();
+    }
+  }
+
+  function reveal(name, password) {
+    shown = { name, password };
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => ((shown = null), draw()), 30_000);
+    draw();
+  }
+
+  async function show(l) {
+    if (shown?.name === l.name) return (shown = null), draw();
+    const p = await fetchPassword(l);
+    if (p !== null) reveal(l.name, p);
+  }
+
+  async function copyPassword(l) {
+    const p = shown?.name === l.name ? shown.password : await fetchPassword(l);
+    if (p === null) return;
+    try {
+      await tiffin.copy(p);
+    } catch {
+      reveal(l.name, p);
+    }
+  }
+
+  async function remove(l) {
+    removing = null;
+    try {
+      await pw.remove(l.name);
+      if (shown?.name === l.name) shown = null;
+      await load();
+    } catch (e) {
+      flash(e.message);
+      draw();
+    }
+  }
+
+  $("list").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const l = byName(b.dataset.name);
+    switch (b.dataset.act) {
+      case "show": return l && show(l);
+      case "copy": return l && copyPassword(l);
+      case "user": return l && tiffin.copy(l.user).catch((err) => flash(err.message));
+      case "ask-remove": return l && ((removing = l.name), draw());
+      case "keep": return (removing = null), draw();
+      case "remove": return l && remove(l);
+    }
+  });
+  $("search").addEventListener("input", (e) => ((query = e.target.value), draw()));
+
+  // --- new login ---
+
+  function formError(f) {
+    const n = f.name.trim();
+    if (!n) return "";
+    if (byteLength(n) > MAX_NAME) return "Name is too long";
+    if (logins.some((l) => l.name === n)) return "You already have a login with this name";
+    if (byteLength(f.user) > MAX_USER) return "Username is too long";
+    if (f.own && byteLength(f.password) > MAX_PASSWORD) return "Password is too long";
+    return "";
+  }
+  const canSave = (f) => !!f.name.trim() && !formError(f) && (!f.own || f.password.length > 0);
+
+  function drawSheet() {
+    const s = $("sheet");
+    s.hidden = !form;
+    if (!form) return (s.innerHTML = "");
+    if (form.made) {
+      s.innerHTML = `<h2>Login saved</h2>
+        <p class="muted" style="margin:0">Use this password when the site asks for a new one.</p>
+        <div class="made"><code>${esc(form.made)}</code><button class="btn sm icon" data-act="copy-made" aria-label="Copy password">${icon("copy", 15)}</button></div>
+        <div class="actions"><button class="btn primary" data-act="done">Done</button></div>`;
+      return;
+    }
+    s.innerHTML = `<h2>New login</h2>
+      <label class="field">Name <input type="text" name="name" placeholder="e.g. GitHub" autocomplete="off" spellcheck="false"></label>
+      <label class="field">Username <input type="text" name="user" placeholder="Optional" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <div class="seg" role="tablist" aria-label="Where the password comes from">
+        <button role="tab" data-own="0">Make one</button><button role="tab" data-own="1">Use my own</button>
+      </div>
+      <div id="how"></div>
+      <p class="small err" id="ferr" hidden></p>
+      <div class="actions"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="save">Save</button></div>`;
+    s.querySelector("[name=name]").value = form.name;
+    s.querySelector("[name=user]").value = form.user;
+    drawHow();
+    s.querySelector("[name=name]").focus();
+  }
+
+  function drawHow() {
+    const s = $("sheet");
+    for (const b of s.querySelectorAll("[data-own]")) b.setAttribute("aria-selected", String((b.dataset.own === "1") === form.own));
+    $("how").innerHTML = form.own
+      ? `<label class="field">Password <input type="password" name="password" autocomplete="off"></label>`
+      : `<label class="field"><span class="len">Length <span class="faint" id="lenv">${form.length}</span></span>
+           <input type="range" name="length" min="${MIN_LENGTH}" max="${MAX_PASSWORD}" value="${form.length}"></label>
+         <div class="checks">
+           <label><input type="checkbox" name="digits" ${form.digits ? "checked" : ""}> Numbers</label>
+           <label><input type="checkbox" name="symbols" ${form.symbols ? "checked" : ""}> Symbols</label>
+         </div>`;
+    if (form.own) s.querySelector("[name=password]").value = form.password;
+    check();
+  }
+
+  function check() {
+    const err = formError(form);
+    $("ferr").hidden = !err;
+    $("ferr").textContent = err;
+    $("sheet").querySelector("[data-act=save]").disabled = !canSave(form) || form.saving;
+    $("sheet").querySelector("[data-act=save]").textContent = form.saving ? "Saving…" : "Save";
+  }
+
+  async function save() {
+    form.saving = true;
+    check();
+    try {
+      const n = form.name.trim();
+      const how = form.own
+        ? { password: form.password }
+        : { length: form.length, classes: LOWER | UPPER | (form.digits ? DIGITS : 0) | (form.symbols ? SYMBOLS : 0) };
+      const p = await pw.add(n, form.user.trim(), how);
+      form.password = "";
+      await load();
+      if (form.own) {
+        form = null;
+        flashOk(`${n} saved`);
+      } else {
+        form.made = p;
+      }
+      drawSheet();
+    } catch (e) {
+      flash(e.message);
+      if (form) (form.saving = false), check();
+    }
+  }
+
+  /** A short confirmation where errors show, in green. */
+  function flashOk(t) {
+    $("error").className = "callout ok";
+    $("error").hidden = false;
+    $("error").textContent = t;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      $("error").className = "callout danger";
+      showError("");
+    }, 3500);
+  }
+
+  $("new").onclick = () => {
+    form = { name: "", user: "", own: false, password: "", length: 20, digits: true, symbols: true, made: "", saving: false };
+    drawSheet();
+  };
+  $("sheet").addEventListener("input", (e) => {
+    const t = e.target;
+    if (!form || !t.name) return;
+    if (t.type === "checkbox") form[t.name] = t.checked;
+    else if (t.name === "length") (form.length = Number(t.value)), ($("lenv").textContent = t.value);
+    else form[t.name] = t.value;
+    check();
+  });
+  $("sheet").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || !form) return;
+    if (b.dataset.own) return (form.own = b.dataset.own === "1"), drawHow();
+    if (b.dataset.act === "cancel" || b.dataset.act === "done") return (form = null), drawSheet();
+    if (b.dataset.act === "save") return save();
+    if (b.dataset.act === "copy-made") return tiffin.copy(form.made).catch((err) => flash(err.message));
+  });
+
+  addEventListener("pagehide", () => clearTimeout(hideTimer));
+  draw();
+  load();
+})();
+</script>
+</body>
+</html>

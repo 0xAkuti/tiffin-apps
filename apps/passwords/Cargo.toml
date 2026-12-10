@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-passwords"
-version = "1.0.0"
+version = "1.1.0"
 description = "Passwords kept on the device, made by its random number generator; each one shown after a touch"
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,7 @@ developer = "akuti"
 about = "Your logins, kept on the Dabao. It makes strong passwords and shows one after a touch."
 permissions = ["keys", "usb-frames", "user-presence", "storage"]
 ram = "96K"
+page = "page.html"                # its page in the web app (Tiffin docs/app-pages.md)
 
 # the computer side: `tiffin pass list|add|save|show|remove|gen` (Tiffin docs/app-commands.md)
 [package.metadata.tiffin.cli]

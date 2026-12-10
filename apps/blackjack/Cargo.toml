@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-blackjack"
-version = "1.0.0"
+version = "1.1.0"
 description = "Blackjack against the Dabao, which deals from a deck it signs before the first card and shows after"
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,7 @@ developer = "akuti"
 about = "Play blackjack against the Dabao. It locks in the deck before dealing, so you can check it never cheats."
 permissions = ["keys", "usb-frames", "storage"]
 ram = "80K"
+page = "page.html"                # its page in the web app (Tiffin docs/app-pages.md)
 
 # the computer side: the game is in the Tiffin web app; `tiffin blackjack chips` shows the chips
 [package.metadata.tiffin.cli]

@@ -1,0 +1,381 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The blackjack app's page in Tiffin's web app (Tiffin docs/app-pages.md): the Dabao deals from
+     a deck it shuffles, signs and locks in before the first card, and shows after the hand. This
+     page checks every card against that deck (Tiffin docs/games.md). The chips are kept on the
+     Dabao. Icons: Lucide (ISC). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blackjack</title>
+<style>
+  .top { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 10px; }
+  .chips { display: inline-flex; align-items: center; gap: 8px; }
+  .chips b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+  .chip {
+    width: 18px; height: 18px; border-radius: 50%; background: oklch(0.6 0.17 25);
+    border: 3px dashed oklch(0.95 0.02 85); box-shadow: 0 0 0 1.5px oklch(0.6 0.17 25);
+  }
+  .felt {
+    position: relative; min-height: 300px; display: flex; flex-direction: column;
+    justify-content: space-around; gap: 18px; padding: 20px; border: 0; color: white; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 20%, oklch(0.5 0.09 160), oklch(0.34 0.07 165));
+  }
+  .hello { text-align: center; color: oklch(1 0 0 / 0.75); }
+  .who {
+    font-size: 0.82rem; font-weight: 600; color: oklch(1 0 0 / 0.75); margin-bottom: 8px;
+    display: flex; gap: 8px; align-items: center;
+  }
+  .tot { padding: 1px 8px; border-radius: 99px; background: oklch(0 0 0 / 0.25); color: white; font-variant-numeric: tabular-nums; }
+  .cards { display: flex; flex-wrap: wrap; gap: 8px; min-height: 92px; }
+  .pc {
+    position: relative; width: 64px; height: 90px; border-radius: 8px; background: white;
+    color: oklch(0.2 0.01 85); box-shadow: 0 4px 10px oklch(0 0 0 / 0.3);
+  }
+  .fresh .pc { animation: deal 0.35s var(--ease) both; animation-delay: calc(var(--i) * 70ms); }
+  .pc.red { color: oklch(0.55 0.2 25); }
+  .pc.back { background: repeating-linear-gradient(45deg, oklch(0.5 0.12 250) 0 6px, oklch(0.44 0.12 250) 6px 12px); border: 4px solid white; }
+  .corner { position: absolute; top: 5px; left: 7px; font-weight: 700; font-size: 0.9rem; line-height: 1.05; text-align: center; }
+  .pip { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.9rem; }
+  @keyframes deal { from { opacity: 0; transform: translate(40px, -30px) rotate(8deg); } to { opacity: 1; transform: none; } }
+  .result {
+    position: absolute; right: 16px; top: 50%; transform: translateY(-50%); display: flex;
+    flex-direction: column; align-items: center; padding: 10px 18px; border-radius: var(--r);
+    background: oklch(0 0 0 / 0.45); backdrop-filter: blur(4px); animation: pop 0.3s var(--ease) both 0.25s;
+  }
+  .result b { font-size: 1.2rem; }
+  .result.win span { color: oklch(0.85 0.17 150); }
+  .result.lose span { color: oklch(0.8 0.13 25); }
+  @keyframes pop { from { opacity: 0; transform: translateY(-50%) scale(0.85); } }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
+  .bet { display: flex; align-items: center; gap: 10px; }
+  .amount { display: flex; flex-direction: column; align-items: center; min-width: 48px; line-height: 1.1; }
+  .amount b { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+  .quick { display: flex; gap: 6px; }
+  .deal { min-width: 120px; }
+  .row-ico.good { background: var(--ok-soft); color: var(--ok); }
+  .row-ico.bad { background: var(--danger-soft); color: var(--danger); }
+  .deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; margin-top: 10px; }
+  .mini { padding: 4px 0; border-radius: 5px; background: var(--surface-2); text-align: center; font-size: 0.8rem; font-weight: 600; opacity: 0.55; }
+  .mini.red { color: var(--danger); }
+  .mini.used { opacity: 1; background: var(--surface); box-shadow: 0 0 0 1.5px var(--brand); }
+  .key { margin: 10px 4px 0; }
+  #fairness { margin-top: 26px; }
+  svg { flex: none; }
+</style>
+</head>
+<body>
+<div id="error" class="callout danger" hidden></div>
+<div class="top">
+  <span class="chips"><span class="chip" aria-hidden="true"></span><b id="chips">0</b> chips</span>
+  <span class="faint small" id="handno"></span>
+</div>
+<div class="felt card" id="felt"><p class="hello">…</p></div>
+<div class="controls" id="controls"></div>
+<div id="fairness" hidden>
+  <h2 class="group-title">Fair play</h2>
+  <div class="group"><div class="row" id="fairrow"></div></div>
+  <div class="deck" id="deck" aria-label="The deck, in order" hidden></div>
+  <p class="faint small key" id="key"></p>
+</div>
+
+<script id="fair">
+// The checks, without the page: tested against the device code's replies (tiffin-web tests).
+globalThis.fair = (() => {
+  const enc = new TextEncoder();
+  const cat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) out.set(p, at), (at += p.length);
+    return out;
+  };
+  const u32 = (v) => Uint8Array.of(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255);
+  const getU32 = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16)) + b[at + 3] * 0x1000000;
+  const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const equal = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  async function verify(key, msg, sig) {
+    try {
+      const k = await crypto.subtle.importKey("raw", cat([4], key), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, k, sig, msg);
+    } catch {
+      return false;
+    }
+  }
+
+  async function fingerprint(key) {
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+    return hex(h.subarray(0, 6)).toUpperCase().replace(/(.{4})(?!$)/g, "$1 ");
+  }
+
+  const Outcome = { Playing: 0, Win: 1, Blackjack: 2, Push: 3, Lose: 4 };
+
+  /** The app's table: chips, hands played, and the hand (only the dealer's up card while played). */
+  function parseTable(r) {
+    const bad = () => new Error("The blackjack app answered something unexpected");
+    if (r.length < 10) throw bad();
+    const t = { chips: getU32(r, 1), hands: getU32(r, 5), hand: null };
+    const phase = r[9];
+    if (phase === 0) return t;
+    if (r.length < 137) throw bad();
+    let i = 135;
+    const np = r[i];
+    const player = [...r.subarray(i + 1, i + 1 + np)];
+    i += 1 + np;
+    const nd = r[i];
+    const dealer = [...r.subarray(i + 1, i + 1 + nd)];
+    i += 1 + nd;
+    const over = phase === 2;
+    if (r.length !== i + (over ? 68 : 0) || player.length !== np || dealer.length !== nd) throw bad();
+    t.hand = {
+      no: getU32(r, 10),
+      bet: getU32(r, 14),
+      outcome: r[18],
+      paid: getU32(r, 19),
+      seed: r.slice(23, 39),
+      commit: r.slice(39, 71),
+      sig: r.slice(71, 135),
+      player,
+      dealer,
+      salt: over ? r.slice(i, i + 16) : null,
+      deck: over ? [...r.subarray(i + 16, i + 68)] : null,
+    };
+    return t;
+  }
+
+  const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+  const SUITS = ["♠", "♥", "♦", "♣"];
+  const cardName = (c) => RANKS[c % 13] + SUITS[Math.floor(c / 13)];
+  const isRed = (c) => Math.floor(c / 13) === 1 || Math.floor(c / 13) === 2;
+
+  /** The best total of `cards`, and whether an ace counts 11 in it. */
+  function total(cards) {
+    let t = 0;
+    let ace = false;
+    for (const c of cards) {
+      const r = c % 13;
+      ace ||= r === 0;
+      t += r === 0 ? 1 : r >= 9 ? 10 : r + 1;
+    }
+    return ace && t + 10 <= 21 ? { total: t + 10, soft: true } : { total: t, soft: false };
+  }
+
+  const handMessage = (no, seed, commit) => cat(enc.encode("tiffin.blackjack.v1\0"), u32(no), seed, commit);
+  const commitment = async (salt, deck) =>
+    new Uint8Array(await crypto.subtle.digest("SHA-256", cat(enc.encode("tiffin.deck.v1\0"), salt, Uint8Array.from(deck))));
+
+  /** Why a hand isn't fair, or null. While it is played, only the signature can be checked. */
+  async function checkHand(key, h, seed) {
+    if (!(await verify(key, handMessage(h.no, h.seed, h.commit), h.sig))) return "The deck isn’t signed by this Dabao";
+    if (seed && !equal(seed, h.seed)) return "The deck was made for another game";
+    if (!h.deck || !h.salt) return null;
+    if (!equal(await commitment(h.salt, h.deck), h.commit)) return "The deck isn’t the one locked in";
+    if ([...h.deck].sort((a, b) => a - b).some((c, i) => c !== i)) return "The deck isn’t a full deck";
+    const d = h.deck;
+    const hits = h.player.length - 2;
+    const dealt = [h.player[0], h.dealer[0], h.player[1], h.dealer[1], ...h.player.slice(2), ...h.dealer.slice(2)];
+    if (hits < 0 || h.dealer.length < 2 || dealt.some((c, i) => c !== d[i])) return "The cards dealt aren’t the deck’s";
+    return null;
+  }
+
+  return { cat, u32, verify, fingerprint, Outcome, parseTable, cardName, isRed, total, handMessage, commitment, checkHand };
+})();
+</script>
+
+<script>
+(() => {
+  const { Outcome, cardName, isRed, total } = fair;
+  const ERRORS = {
+    1: "The Dabao didn’t take that",
+    2: "Finish this hand first",
+    3: "No hand is being played",
+    4: "Not enough chips",
+    5: "Set up your Dabao first",
+    6: "Set up your Dabao first",
+  };
+  const QUICK = [5, 10, 25, 50];
+  const ICONS = {
+    spade: '<path d="M12 18v4"/><path d="M2 14.499a5.5 5.5 0 0 0 9.591 3.675.6.6 0 0 1 .818.001A5.5 5.5 0 0 0 22 14.5c0-2.29-1.5-4-3-5.5l-5.492-5.312a2 2 0 0 0-3-.02L5 8.999c-1.5 1.5-3 3.2-3 5.5"/>',
+    check: '<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m16 9-5.5 5.5L8 12"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  };
+  const icon = (name, size = 18) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  let key = null;
+  let table = null;
+  let busy = false;
+  let bet = 10;
+  let showDeck = false;
+  let problem = null;
+  /** the hand drawn last, to deal its cards in only once */
+  let drawnNo = -1;
+  /** the seed this page sent for a hand, by hand number: proves the signature is fresh */
+  const seeds = {};
+
+  function showError(text) {
+    $("error").hidden = !text;
+    $("error").innerHTML = text ? `${icon("alert")}<span>${esc(text)}</span>` : "";
+  }
+
+  async function op(payload) {
+    const r = await tiffin.request(payload);
+    if (!r.length) throw new Error("No answer from the app");
+    if (r[0] !== 0) throw new Error(ERRORS[r[0]] ?? `The app answered ${r[0]}`);
+    return r;
+  }
+
+  const card = (c, i) => {
+    if (c === null) return `<span class="pc back" style="--i:${i}" aria-label="Face-down card"></span>`;
+    const n = cardName(c);
+    return `<span class="pc ${isRed(c) ? "red" : ""}" style="--i:${i}" aria-label="${n}">
+      <span class="corner">${n.slice(0, -1)}<br>${n.slice(-1)}</span><span class="pip">${n.slice(-1)}</span></span>`;
+  };
+
+  function result(h) {
+    const net = h.paid - h.bet;
+    switch (h.outcome) {
+      case Outcome.Blackjack:
+        return { text: "Blackjack!", sub: `+${net}`, tone: "win" };
+      case Outcome.Win:
+        return { text: total(h.dealer).total > 21 ? "Dealer busts" : "You win", sub: `+${net}`, tone: "win" };
+      case Outcome.Push:
+        return { text: "Push", sub: "Bet returned", tone: "push" };
+      default:
+        return { text: total(h.player).total > 21 ? "Bust" : "Dealer wins", sub: `−${h.bet}`, tone: "lose" };
+    }
+  }
+
+  function draw() {
+    const hand = table?.hand ?? null;
+    const playing = hand?.outcome === Outcome.Playing;
+    const chips = table?.chips ?? 0;
+    if (table && !playing) bet = Math.max(1, Math.min(bet, chips || 1));
+    $("chips").textContent = chips;
+    $("handno").textContent = hand ? `Hand ${hand.no}` : "";
+
+    // the table
+    if (hand) {
+      const p = total(hand.player);
+      const shownTotal = p.soft && p.total < 21 && playing ? `${p.total - 10} / ${p.total}` : p.total;
+      const r = playing ? null : result(hand);
+      const fresh = hand.no !== drawnNo;
+      drawnNo = hand.no;
+      $("felt").innerHTML = `
+        <div class="side ${fresh ? "fresh" : ""}">
+          <div class="who">Dealer ${playing ? "" : `<span class="tot">${total(hand.dealer).total}</span>`}</div>
+          <div class="cards">${hand.dealer.map(card).join("")}${playing ? card(null, 1) : ""}</div>
+        </div>
+        <div class="side ${fresh ? "fresh" : ""}">
+          <div class="who">You <span class="tot">${shownTotal}</span></div>
+          <div class="cards">${hand.player.map(card).join("")}</div>
+        </div>
+        ${r ? `<div class="result ${r.tone}" role="status"><b>${r.text}</b><span>${r.sub}</span></div>` : ""}`;
+    } else {
+      $("felt").innerHTML = `<p class="hello">${table ? "Place a bet to start" : "…"}</p>`;
+    }
+
+    // the buttons
+    const c = $("controls");
+    if (playing) {
+      const canDouble = hand.player.length === 2 && chips >= hand.bet;
+      c.innerHTML = `
+        <button class="btn lg primary" data-op="4" ${busy ? "disabled" : ""}>Hit</button>
+        <button class="btn lg" data-op="5" ${busy ? "disabled" : ""}>Stand</button>
+        <button class="btn lg" data-op="6" ${busy || !canDouble ? "disabled" : ""}>Double</button>`;
+    } else if (table && chips === 0) {
+      c.innerHTML = `<button class="btn lg brand" data-op="7" ${busy ? "disabled" : ""}>Get 100 chips</button>`;
+    } else if (table) {
+      c.innerHTML = `
+        <div class="bet">
+          <button class="btn icon" data-bet="-1" ${bet <= 1 ? "disabled" : ""} aria-label="Lower the bet">−</button>
+          <span class="amount"><b>${bet}</b><span class="faint small">bet</span></span>
+          <button class="btn icon" data-bet="+1" ${bet >= chips ? "disabled" : ""} aria-label="Raise the bet">+</button>
+        </div>
+        <div class="quick">
+          ${QUICK.filter((q) => q < chips).map((q) => `<button class="btn sm" data-set="${q}">${q}</button>`).join("")}
+          <button class="btn sm" data-set="${chips}">All in</button>
+        </div>
+        <button class="btn lg brand deal" id="deal" ${busy || !key ? "disabled" : ""}>${icon("spade", 17)} Deal</button>`;
+    } else {
+      c.innerHTML = "";
+    }
+
+    // fair play
+    $("fairness").hidden = !(hand && key);
+    if (hand && key) {
+      const row = $("fairrow");
+      if (problem) {
+        row.innerHTML = `<span class="row-ico bad">${icon("alert")}</span>
+          <span class="row-text"><span>${esc(problem)}</span><span class="sub">Don’t trust this hand</span></span>`;
+      } else if (playing) {
+        row.innerHTML = `<span class="row-ico">${icon("lock")}</span>
+          <span class="row-text"><span>Deck locked in</span><span class="sub">Signed by your Dabao before dealing</span></span>`;
+      } else {
+        row.innerHTML = `<span class="row-ico good">${icon("check")}</span>
+          <span class="row-text"><span>Fair deck</span><span class="sub">Every card came from the deck it locked in</span></span>
+          <span class="row-end"><button class="btn sm" id="showdeck">${showDeck ? "Hide deck" : "Show deck"}</button></span>`;
+      }
+      const deck = $("deck");
+      deck.hidden = !(showDeck && hand.deck);
+      if (showDeck && hand.deck) {
+        const order = [hand.player[0], hand.dealer[0], hand.player[1], hand.dealer[1], ...hand.player.slice(2), ...hand.dealer.slice(2)];
+        const dealt = new Map(order.map((x) => [x, hand.player.includes(x) ? "Yours" : "Dealer’s"]));
+        deck.innerHTML = hand.deck
+          .map((x, i) => `<span class="mini ${isRed(x) ? "red" : ""} ${dealt.has(x) ? "used" : ""}" title="${dealt.get(x) ?? `Card ${i + 1}`}">${cardName(x)}</span>`)
+          .join("");
+      }
+    }
+  }
+
+  async function act(payload, seed) {
+    busy = true;
+    draw();
+    try {
+      const t = fair.parseTable(await op(payload));
+      if (seed && t.hand) seeds[t.hand.no] = seed;
+      table = t;
+      problem = t.hand && key ? await fair.checkHand(key, t.hand, seeds[t.hand.no]) : null;
+      showError("");
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      busy = false;
+      draw();
+    }
+  }
+
+  $("controls").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.disabled) return;
+    const chips = table?.chips ?? 0;
+    if (b.dataset.op) return act(Uint8Array.of(Number(b.dataset.op)));
+    if (b.dataset.bet) bet = Math.max(1, Math.min(chips, bet + Number(b.dataset.bet)));
+    if (b.dataset.set) bet = Number(b.dataset.set);
+    if (b.id === "deal") {
+      showDeck = false;
+      const seed = crypto.getRandomValues(new Uint8Array(16));
+      return act(fair.cat([3], fair.u32(bet), seed), seed);
+    }
+    draw();
+  });
+  $("fairness").addEventListener("click", (e) => {
+    if (e.target.closest("#showdeck")) (showDeck = !showDeck), draw();
+  });
+
+  draw();
+  op(Uint8Array.of(1))
+    .then(async (r) => {
+      if (r.length !== 65) throw new Error("The app answered something unexpected");
+      key = r.slice(1);
+      $("key").textContent = `Before the first card, the Dabao shuffles a deck, locks it in and signs it. After the hand it shows the whole deck. This page checks that every card came from it, in order. Key ${await fair.fingerprint(key)}`;
+      await act(Uint8Array.of(2));
+    })
+    .catch((e) => showError(e.message));
+})();
+</script>
+</body>
+</html>

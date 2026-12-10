@@ -1,0 +1,227 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The dice app's page in Tiffin's web app (Tiffin docs/app-pages.md): the Dabao rolls with its
+     random number generator and signs every roll for a number this page picks, so a roll can't
+     be made up or played back (Tiffin docs/games.md). Icons: Lucide (ISC). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dice</title>
+<style>
+  .table { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px; }
+  .pick { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; }
+  .count { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+  .count span { min-width: 58px; text-align: center; }
+  .felt {
+    width: 100%; min-height: 180px; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 14px; border-radius: var(--r-lg); padding: 22px 12px;
+    background: radial-gradient(ellipse at 50% 30%, oklch(0.5 0.09 160), oklch(0.36 0.07 165));
+  }
+  .felt .faint { color: oklch(1 0 0 / 0.7); }
+  .dice { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+  .die {
+    width: 56px; height: 56px; display: grid; place-items: center; border-radius: 12px;
+    background: linear-gradient(160deg, white, oklch(0.93 0.01 85)); color: oklch(0.22 0.01 85);
+    font-size: 1.4rem; font-weight: 700;
+    box-shadow: 0 3px 0 oklch(0.8 0.01 85), 0 6px 14px oklch(0 0 0 / 0.3);
+    animation: tumble 0.5s var(--ease) both; animation-delay: calc(var(--i) * 45ms);
+  }
+  .die.pips { grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 9px; gap: 2px; }
+  .die.pips span { width: 9px; height: 9px; border-radius: 50%; place-self: center; }
+  .die.pips span.on { background: oklch(0.22 0.01 85); }
+  @keyframes tumble {
+    from { opacity: 0; transform: translateY(-26px) rotate(-200deg) scale(0.6); }
+    to { opacity: 1; transform: none; }
+  }
+  .total { display: flex; align-items: center; gap: 10px; color: white; margin: 0; }
+  .total b { font-size: 1.6rem; }
+  .roll { min-width: 200px; }
+  .num { font-weight: 650; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+  .row-end { color: var(--ok); }
+  .key { margin: 10px 4px 0; }
+  #history { margin-top: 26px; }
+  svg { flex: none; }
+</style>
+</head>
+<body>
+<div id="error" class="callout danger" hidden></div>
+
+<div class="table card">
+  <div class="pick">
+    <div class="seg" role="tablist" aria-label="Dice" id="sides"></div>
+    <div class="count" role="group" aria-label="How many dice">
+      <button class="btn sm icon" id="less" aria-label="One die less">−</button>
+      <span id="count"></span>
+      <button class="btn sm icon" id="more" aria-label="One die more">+</button>
+    </div>
+  </div>
+  <div class="felt" aria-live="polite" id="felt"><p class="faint">Pick your dice and roll</p></div>
+  <button class="btn brand lg roll" id="roll" disabled></button>
+</div>
+
+<div id="history" hidden>
+  <h2 class="group-title">Rolls</h2>
+  <div class="group" id="rolls"></div>
+  <p class="faint small key" id="key"></p>
+</div>
+
+<script id="fair">
+// The checks, without the page: tested against the device code's replies (tiffin-web tests).
+globalThis.fair = (() => {
+  const enc = new TextEncoder();
+  const cat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) out.set(p, at), (at += p.length);
+    return out;
+  };
+  const u32 = (v) => Uint8Array.of(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255);
+  const getU32 = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16)) + b[at + 3] * 0x1000000;
+  const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+  /** Whether `sig` (r ‖ s) is the app key's (x ‖ y) P-256 signature of SHA-256(`msg`). */
+  async function verify(key, msg, sig) {
+    try {
+      const k = await crypto.subtle.importKey("raw", cat([4], key), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, k, sig, msg);
+    } catch {
+      return false;
+    }
+  }
+
+  /** A short, readable fingerprint of an app key, to compare between computers. */
+  async function fingerprint(key) {
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+    return hex(h.subarray(0, 6)).toUpperCase().replace(/(.{4})(?!$)/g, "$1 ");
+  }
+
+  const diceMessage = (session, n, sides, dice, nonce) =>
+    cat(enc.encode("tiffin.dice.v1\0"), session, u32(n), [sides, dice.length], dice, [nonce.length], nonce);
+
+  /** A roll from the app's reply to [2, count, sides, nonce], checked against `key`. */
+  async function roll(r, count, sides, nonce, key) {
+    if (r.length !== 1 + 14 + count + 64 || r[13] !== sides || r[14] !== count)
+      throw new Error("The dice app answered something unexpected");
+    const session = r.subarray(1, 9);
+    const n = getU32(r, 9);
+    const dice = [...r.subarray(15, 15 + count)];
+    const sig = r.subarray(15 + count);
+    const fairDice = dice.every((d) => d >= 1 && d <= sides);
+    const verified = fairDice && (await verify(key, diceMessage(session, n, sides, Uint8Array.from(dice), nonce), sig));
+    return { session: hex(session), n, sides, dice, verified };
+  }
+
+  return { cat, verify, fingerprint, diceMessage, roll };
+})();
+</script>
+
+<script>
+(() => {
+  const ERRORS = { 1: "The Dabao didn’t take that roll", 2: "Set up your Dabao first" };
+  const DICE = [4, 6, 8, 10, 12, 20, 100];
+  const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  const ICONS = {
+    dice: '<rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/>',
+    check: '<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m16 9-5.5 5.5L8 12"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  };
+  const icon = (name, size = 18) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  let key = null;
+  let sides = 6;
+  let count = 2;
+  let rolling = false;
+  const history = [];
+
+  function showError(text) {
+    $("error").hidden = !text;
+    $("error").innerHTML = text ? `${icon("alert")}<span>${esc(text)}</span>` : "";
+  }
+
+  async function ask(payload) {
+    const r = await tiffin.request(payload);
+    if (!r.length) throw new Error("No answer from the app");
+    if (r[0] !== 0) throw new Error(ERRORS[r[0]] ?? `The app answered ${r[0]}`);
+    return r;
+  }
+
+  function controls() {
+    $("sides").innerHTML = DICE.map((d) => `<button role="tab" aria-selected="${d === sides}" data-d="${d}">d${d}</button>`).join("");
+    $("count").innerHTML = `<b>${count}</b> ${count === 1 ? "die" : "dice"}`;
+    $("less").disabled = count <= 1;
+    $("more").disabled = count >= 10;
+    $("roll").disabled = !key || rolling;
+    $("roll").innerHTML = `${icon("dice")} ${rolling ? "Rolling…" : `Roll ${count}d${sides}`}`;
+  }
+
+  const sum = (r) => r.dice.reduce((a, b) => a + b, 0);
+
+  function die(d, i, pips) {
+    const face = pips ? [...Array(9).keys()].map((p) => `<span class="${PIPS[d].includes(p) ? "on" : ""}"></span>`).join("") : d;
+    return `<span class="die ${pips ? "pips" : ""}" style="--i:${i}" aria-label="${d}">${face}</span>`;
+  }
+
+  function show(last) {
+    const badge = last.verified
+      ? `<span class="badge ok">${icon("check", 13)} Signed by your Dabao</span>`
+      : `<span class="badge danger">${icon("alert", 13)} Not signed by your Dabao</span>`;
+    $("felt").innerHTML =
+      `<div class="dice">${last.dice.map((d, i) => die(d, i, last.sides === 6)).join("")}</div>` +
+      `<p class="total">${last.dice.length > 1 ? `<b>${sum(last)}</b>` : ""}${badge}</p>`;
+    $("history").hidden = false;
+    $("rolls").innerHTML = history
+      .map(
+        (r) => `<div class="row">
+          <span class="row-ico num">${r.n}</span>
+          <span class="row-text"><span>${r.dice.join(" · ")}${r.dice.length > 1 ? `<span class="faint"> = ${sum(r)}</span>` : ""}</span>
+            <span class="sub">${r.dice.length}d${r.sides}</span></span>
+          <span class="row-end">${r.verified ? icon("check", 16) : '<span class="badge danger">Not signed</span>'}</span>
+        </div>`,
+      )
+      .join("");
+  }
+
+  async function roll() {
+    if (!key || rolling) return;
+    rolling = true;
+    controls();
+    try {
+      const nonce = crypto.getRandomValues(new Uint8Array(16));
+      const r = await ask(fair.cat([2, count, sides], nonce));
+      const last = await fair.roll(r, count, sides, nonce, key);
+      history.unshift(last);
+      history.splice(12);
+      show(last);
+      showError("");
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      rolling = false;
+      controls();
+    }
+  }
+
+  $("sides").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-d]");
+    if (b) (sides = Number(b.dataset.d)), controls();
+  });
+  $("less").onclick = () => ((count = Math.max(1, count - 1)), controls());
+  $("more").onclick = () => ((count = Math.min(10, count + 1)), controls());
+  $("roll").onclick = roll;
+  controls();
+
+  ask(Uint8Array.of(1)).then(
+    async (r) => {
+      if (r.length !== 65) throw new Error("The app answered something unexpected");
+      key = r.slice(1);
+      $("key").textContent = `Each roll is signed by this Dabao for a code this page picks. Key ${await fair.fingerprint(key)}`;
+      controls();
+    },
+  ).catch((e) => showError(e.message));
+})();
+</script>
+</body>
+</html>

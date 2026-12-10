@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-dice"
-version = "1.0.0"
+version = "1.1.0"
 description = "Dice from the device's random number generator, each roll signed so nobody can fake one"
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,7 @@ developer = "akuti"
 about = "Fair dice for game night. The Dabao rolls and signs every roll, so nobody can fake one."
 permissions = ["keys", "usb-frames"]
 ram = "80K"
+page = "page.html"                # its page in the web app (Tiffin docs/app-pages.md)
 
 # the computer side: `tiffin dice roll [COUNT] [SIDES]` (Tiffin docs/app-commands.md)
 [package.metadata.tiffin.cli]

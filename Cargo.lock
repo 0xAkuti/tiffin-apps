@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-blackjack"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-dice"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-passwords"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
