@@ -21,6 +21,7 @@ about = "Your logins, kept on the Dabao. It makes strong passwords and shows one
 permissions = ["keys", "usb-frames", "user-presence", "storage"]
 ram = "96K"
 page = "page.html"                # its page in the web app (Tiffin docs/app-pages.md)
+page-url = "https://raw.githubusercontent.com/0xAkuti/tiffin-apps/{ref}/apps/passwords/page.html"
 
 # the computer side: `tiffin pass list|add|save|show|remove|gen` (Tiffin docs/app-commands.md)
 [package.metadata.tiffin.cli]

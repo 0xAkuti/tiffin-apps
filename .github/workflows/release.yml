@@ -21,7 +21,8 @@ jobs:
       - name: Build, sign and package
         env:
           TIFFIN_DEVELOPER_KEY: ${{ secrets.TIFFIN_DEVELOPER_KEY }}
-        run: cargo tiffin build --locked
+        # --ref: the apps' pages link to themselves at this tag (page-url)
+        run: cargo tiffin build --locked --ref "$GITHUB_REF_NAME"
       - name: The index names the developer that signed these packages
         run: |
           cargo tiffin index --name "Tiffin apps" --source "github:$GITHUB_REPOSITORY" --developer-name akuti --developer-url https://github.com/0xAkuti target/tiffin/*.tfn > "$RUNNER_TEMP/index.json"

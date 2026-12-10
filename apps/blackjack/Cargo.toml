@@ -20,6 +20,7 @@ about = "Play blackjack against the Dabao. It locks in the deck before dealing, 
 permissions = ["keys", "usb-frames", "storage"]
 ram = "80K"
 page = "page.html"                # its page in the web app (Tiffin docs/app-pages.md)
+page-url = "https://raw.githubusercontent.com/0xAkuti/tiffin-apps/{ref}/apps/blackjack/page.html"
 
 # the computer side: the game is in the Tiffin web app; `tiffin blackjack chips` shows the chips
 [package.metadata.tiffin.cli]
