@@ -45,7 +45,7 @@ pub enum Ask {
     TypedData,
 }
 
-/// `m/44'/60'`: the branch the device gives the app (`wallet-eth`), as a Ledger's Ethereum app
+/// `m/44'/60'`: the branch the device gives the app (`wallets`), as a Ledger's Ethereum app
 /// is limited to it.
 pub const BRANCH: [u32; 2] = [44 | bip32::HARDENED, 60 | bip32::HARDENED];
 

@@ -19,7 +19,8 @@ id = "io.github.0xakuti.tiffin.eth"
 title = "Ethereum"
 developer = "akuti"
 about = "Your recovery phrase's Ethereum accounts, the same as in other wallets: MetaMask, Rabby and Foundry use the Dabao as a Ledger; sign with a touch."
-permissions = ["usb-frames", "user-presence", "ledger-hid", "wallet-eth"]
+permissions = ["usb-frames", "user-presence", "ledger-hid"]
+wallets = ["m/44'/60'"]
 ram = "136K"
 
 # the computer side: `tiffin eth accounts` (Tiffin docs/app-commands.md); wallets use the Ledger interface

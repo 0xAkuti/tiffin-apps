@@ -18,5 +18,6 @@ id = "io.github.0xakuti.tiffin.nostr"
 title = "Nostr"
 developer = "akuti"
 about = "Your recovery phrase's Nostr key, the same as in other Nostr apps. Clients ask the Dabao to sign and encrypt; each needs a touch."
-permissions = ["usb-frames", "user-presence", "wallet-nostr"]
+permissions = ["usb-frames", "user-presence"]
+wallets = ["m/44'/1237'"]
 ram = "128K"

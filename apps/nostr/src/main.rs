@@ -2,7 +2,7 @@
 //!
 //! Nostr clients reach it through the computer: the web app's remote signer (NIP-46) or
 //! `tiffin nostr`. The key is `m/44'/1237'/0'/0/0` below the branch the key service gives this
-//! app (`wallet-nostr`), so it is the key every NIP-06 Nostr app makes from the same phrase. It
+//! app (`wallets`), so it is the key every NIP-06 Nostr app makes from the same phrase. It
 //! stays in this process.
 //!
 //! Frames (USB router, app id `io.github.0xakuti.tiffin.nostr`): op u8 and data in, status u8
@@ -12,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use tiffin_app::{App, Approval, HidError};
+use tiffin_app::{h, App, Approval, Curve, HidError};
 use tiffin_nostr_core::{Approved, Device, NotApproved, Op};
 
 /// How long a request waits for a touch.
@@ -28,7 +28,7 @@ impl Device for DeviceSide<'_> {
         }
         let branch = self
             .0
-            .wallet_node(tiffin_nostr_core::COIN)
+            .wallet_node(Curve::Secp256k1, &[h(44), h(tiffin_nostr_core::COIN)])
             .map_err(|e| log::warn!("no Nostr branch from the key service: {:?}", e))
             .ok()?;
         let k = tiffin_nostr_core::key_from_branch(&branch)?;

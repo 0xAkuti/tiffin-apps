@@ -8,7 +8,7 @@
 //!   requests (`tiffin_request`: the accounts list for `tiffin eth accounts` and the web app).
 //!
 //! Keys: the branch `m/44'/60'` of the device's BIP39 seed, which the key service gives this app
-//! (`wallet-eth`); BIP 32 below it along the path the wallet asks for. So the accounts are the
+//! (`wallets`); BIP 32 below it along the path the wallet asks for. So the accounts are the
 //! ones every wallet makes from the device's recovery phrase (no passphrase).
 //! The branch stays in this process. Every signature, and showing an address "on the device",
 //! waits for a touch; a touch of PC1 refuses (`6985`, "rejected on the device").
@@ -16,13 +16,11 @@
 use std::sync::{Mutex, OnceLock};
 
 
-use tiffin_app::{App, HidError};
+use tiffin_app::{App, Curve, HidError};
 use tiffin_ledger_eth::app::{Ask, Device, EthApp};
 use tiffin_ledger_eth::hid;
 use zeroize::Zeroizing;
 
-/// BIP44 coin type of Ethereum: the branch `m/44'/60'`.
-const COIN: u32 = 60;
 /// How long a signature waits for a touch.
 const TOUCH_MS: u32 = 30_000;
 
@@ -42,7 +40,7 @@ impl Device for DeviceSide<'_> {
         }
         let b = self
             .0
-            .wallet_node(COIN)
+            .wallet_node(Curve::Secp256k1, &tiffin_ledger_eth::app::BRANCH)
             .map_err(|e| log::warn!("no Ethereum branch from the key service: {:?}", e))
             .ok()?;
         Some(BRANCH.get_or_init(|| b).clone())

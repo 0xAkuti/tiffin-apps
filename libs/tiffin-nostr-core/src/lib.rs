@@ -4,7 +4,7 @@
 //!
 //! The key: `m/44'/1237'/0'/0/0` of the device's BIP39 seed, as NIP-06 says, so any Nostr app
 //! that takes a recovery phrase makes the same key. The device gives the app the branch
-//! `m/44'/1237'` (`wallet-nostr`); the rest is derived here.
+//! `m/44'/1237'` (`wallets`); the rest is derived here.
 
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
