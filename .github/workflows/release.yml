@@ -23,6 +23,8 @@ jobs:
           TIFFIN_DEVELOPER_KEY: ${{ secrets.TIFFIN_DEVELOPER_KEY }}
         # --ref: the apps' pages link to themselves at this tag (page-url)
         run: cargo tiffin build --locked --ref "$GITHUB_REF_NAME"
+      - name: Test apps stay out of the release
+        run: rm target/tiffin/tiffin-ramtest-*.tfn
       - name: The index names the developer that signed these packages
         run: |
           cargo tiffin index --name "Tiffin apps" --source "github:$GITHUB_REPOSITORY" --developer-name akuti --developer-url https://github.com/0xAkuti target/tiffin/*.tfn > "$RUNNER_TEMP/index.json"

@@ -16,7 +16,7 @@ repository is also the example of how an app repository is laid out.
 | [dice](apps/dice) | `io.github.0xakuti.tiffin.dice` | dice from the TRNG, each roll signed so nobody can fake one | the web app, `tiffin dice roll` |
 | [blackjack](apps/blackjack) | `io.github.0xakuti.tiffin.blackjack` | blackjack from a deck the device signs before dealing and shows after; chips kept on the device | the web app |
 | [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `tiffin hello ...` (declared commands) |
-| [ramtest](apps/ramtest) | `io.github.0xakuti.tiffin.ramtest` | a test app that takes and gives back RAM | `tiffin dev send` |
+| [ramtest](apps/ramtest) | `io.github.0xakuti.tiffin.ramtest` | a test app that takes and gives back RAM (not released: build it yourself) | `tiffin dev send` |
 
 Install (with the [tiffin CLI](https://github.com/0xAkuti/tiffin): `pipx install git+https://github.com/0xAkuti/tiffin`):
 

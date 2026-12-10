@@ -97,18 +97,6 @@
       "title": "Nostr"
     },
     {
-      "app_id": "io.github.0xakuti.tiffin.ramtest",
-      "description": "Test app: takes and gives back RAM on request, to check the device's RAM limits",
-      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
-      "developer_name": "akuti",
-      "developer_url": "https://github.com/0xAkuti",
-      "homepage": "https://github.com/0xAkuti/tiffin-apps",
-      "name": "ramtest",
-      "package": "tiffin-ramtest",
-      "source": "github:0xAkuti/tiffin-apps",
-      "title": "RAM test"
-    },
-    {
       "app_id": "io.github.0xakuti.tiffin.passwords",
       "description": "Passwords kept on the device, made by its random number generator; each one shown after a touch",
       "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
