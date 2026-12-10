@@ -28,7 +28,8 @@ jobs:
       - name: The index names the developer that signed these packages
         run: |
           cargo tiffin index --name "Tiffin apps" --source "github:$GITHUB_REPOSITORY" --developer-name akuti --developer-url https://github.com/0xAkuti target/tiffin/*.tfn > "$RUNNER_TEMP/index.json"
-          diff <(jq -S . index.json) <(jq -S . "$RUNNER_TEMP/index.json")
+          # the same entries; index.json keeps its own order (the order apps are shown in)
+          diff <(jq -S '.apps |= sort_by(.name)' index.json) <(jq -S '.apps |= sort_by(.name)' "$RUNNER_TEMP/index.json")
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
