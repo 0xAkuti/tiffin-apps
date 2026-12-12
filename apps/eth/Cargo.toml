@@ -30,7 +30,7 @@ about = "the Ethereum accounts of your recovery phrase; wallets use the Dabao as
 
 [package.metadata.tiffin.cli.errors]
 1 = "the Ethereum app refused the request"
-3 = "the Dabao has no keys yet (tiffin setup)"
+3 = "no keys: set up the Dabao (tiffin setup), or update its firmware (tiffin firmware update)"
 
 [[package.metadata.tiffin.cli.commands]]
 name = "accounts"
