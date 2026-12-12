@@ -1,5 +1,6 @@
-//! BIP 32 private key derivation on secp256k1 (hardened and normal steps), from a 64-byte seed or
-//! from a node the device gives (the app's branch, `m/44'/60'`).
+//! BIP 32 private key derivation on secp256k1 (hardened and normal steps), from a seed: what the
+//! Dabao's key service does, for host tests and the simulator. On the device the keys stay in the
+//! key service ([`crate::app::Device`]).
 
 use hmac::{Hmac, Mac};
 use k256::elliptic_curve::PrimeField;
@@ -51,6 +52,19 @@ pub fn below(key: &[u8], chain: &[u8], path: &[u32]) -> Option<(SecretKey, Zeroi
 
 /// The key at `path`.
 pub fn derive(seed: &[u8], path: &[u32]) -> Option<SecretKey> { node(seed, path).map(|(k, _)| k) }
+
+/// The key service's public key answer: the key at `path` (SEC1 uncompressed) and its chain code.
+pub fn public(seed: &[u8], path: &[u32]) -> Option<([u8; 65], [u8; 32])> {
+    let (k, c) = node(seed, path)?;
+    Some((k.public_key().to_encoded_point(false).as_bytes().try_into().ok()?, *c))
+}
+
+/// The key service's ECDSA answer: r || s (low s, RFC 6979) and the recovery id.
+pub fn sign(seed: &[u8], path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)> {
+    let key = k256::ecdsa::SigningKey::from(derive(seed, path)?);
+    let (sig, rec) = key.sign_prehash_recoverable(hash).ok()?;
+    Some((sig.to_bytes().into(), rec.to_byte()))
+}
 
 #[cfg(test)]
 mod tests {

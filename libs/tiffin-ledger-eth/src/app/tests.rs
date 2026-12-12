@@ -1,6 +1,7 @@
-use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
+use k256::ecdsa::{RecoveryId, Signature, SigningKey, VerifyingKey};
 
 use super::*;
+use zeroize::Zeroizing;
 
 fn hex(s: &str) -> Vec<u8> {
     let s = s.trim_start_matches("0x");
@@ -20,7 +21,8 @@ struct Dev {
 }
 
 impl Device for Dev {
-    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>> { Some(branch_of(&hex(SEED))) }
+    fn public(&mut self, path: &[u32]) -> Option<([u8; 65], [u8; 32])> { bip32::public(&hex(SEED), path) }
+    fn sign(&mut self, path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)> { bip32::sign(&hex(SEED), path, hash) }
     fn approve(&mut self, ask: Ask) -> bool {
         self.asked.push(ask);
         if self.answers.is_empty() { false } else { self.answers.remove(0) }

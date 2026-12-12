@@ -7,19 +7,18 @@
 //!   the response and status word back, for tests and tools on any firmware; and Tiffin's own
 //!   requests (`tiffin_request`: the accounts list for `tiffin eth accounts` and the web app).
 //!
-//! Keys: the branch `m/44'/60'` of the device's BIP39 seed, which the key service gives this app
-//! (`wallets`); BIP 32 below it along the path the wallet asks for. So the accounts are the
-//! ones every wallet makes from the device's recovery phrase (no passphrase).
-//! The branch stays in this process. Every signature, and showing an address "on the device",
-//! waits for a touch; a touch of PC1 refuses (`6985`, "rejected on the device").
+//! Keys: BIP 32 keys of the device's BIP39 seed inside the branch `m/44'/60'` this app's manifest
+//! names (`wallets`), along the path the wallet asks for. So the accounts are the ones every
+//! wallet makes from the device's recovery phrase (no passphrase). The key service keeps them and
+//! signs; this app asks for the owner's touch first. Every signature, and showing an address "on
+//! the device", waits for a touch; a touch of PC1 refuses (`6985`, "rejected on the device").
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 
 use tiffin_app::{App, Curve, HidError};
 use tiffin_ledger_eth::app::{Ask, Device, EthApp};
 use tiffin_ledger_eth::hid;
-use zeroize::Zeroizing;
 
 /// How long a signature waits for a touch.
 const TOUCH_MS: u32 = 30_000;
@@ -33,17 +32,13 @@ static TOUCH: Mutex<()> = Mutex::new(());
 struct DeviceSide<'a>(&'a App);
 
 impl Device for DeviceSide<'_> {
-    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>> {
-        static BRANCH: OnceLock<Zeroizing<[u8; 64]>> = OnceLock::new();
-        if let Some(b) = BRANCH.get() {
-            return Some(b.clone());
-        }
-        let b = self
-            .0
-            .wallet_node(Curve::Secp256k1, &tiffin_ledger_eth::app::BRANCH)
-            .map_err(|e| log::warn!("no Ethereum branch from the key service: {:?}", e))
-            .ok()?;
-        Some(BRANCH.get_or_init(|| b).clone())
+    fn public(&mut self, path: &[u32]) -> Option<([u8; 65], [u8; 32])> {
+        let p = self.0.wallet_public(Curve::Secp256k1, path).map_err(|e| log::warn!("no key from the key service: {:?}", e)).ok()?;
+        Some((p.key, p.chain_code))
+    }
+
+    fn sign(&mut self, path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)> {
+        self.0.wallet_sign(Curve::Secp256k1, path, hash).map_err(|e| log::warn!("the key service didn't sign: {:?}", e)).ok()
     }
 
     fn approve(&mut self, ask: Ask) -> bool {

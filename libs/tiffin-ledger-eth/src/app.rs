@@ -17,9 +17,7 @@
 //! parity without a chain id; messages 27 + parity. A refusal (PC1) or no touch answers
 //! `6985`, which wallets show as "rejected on the device".
 
-use k256::ecdsa::SigningKey;
 use sha3::{Digest, Keccak256};
-use zeroize::Zeroizing;
 
 use crate::{bip32, keccak, rlp};
 
@@ -49,11 +47,14 @@ pub enum Ask {
 /// is limited to it.
 pub const BRANCH: [u32; 2] = [44 | bip32::HARDENED, 60 | bip32::HARDENED];
 
-/// The device, as the protocol sees it.
+/// The device, as the protocol sees it. Its keys are BIP 32 keys of the device's seed inside the
+/// Ethereum branch `m/44'/60'` every wallet uses with the same recovery phrase; the key service
+/// keeps them and signs. Paths outside the branch are refused before asking.
 pub trait Device {
-    /// The BIP 32 node `m/44'/60'` (key || chain code) of the device's seed: the Ethereum branch
-    /// every wallet uses with the same recovery phrase. Paths outside it are refused.
-    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>>;
+    /// The public key (SEC1 uncompressed) and chain code at `path`.
+    fn public(&mut self, path: &[u32]) -> Option<([u8; 65], [u8; 32])>;
+    /// ECDSA of `hash` with the key at `path`: r || s (low s, RFC 6979) and the recovery id.
+    fn sign(&mut self, path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)>;
     /// Waits for the owner's touch: true to go ahead (false: refused or nobody touched).
     fn approve(&mut self, ask: Ask) -> bool;
 }
@@ -101,19 +102,14 @@ pub fn checksummed(addr: &[u8; 20]) -> String {
         .collect()
 }
 
-/// (uncompressed public key, address) of a key.
-pub fn address_of(key: &SigningKey) -> ([u8; 65], [u8; 20]) {
-    let point = key.verifying_key().to_encoded_point(false);
-    let public: [u8; 65] = point.as_bytes().try_into().unwrap();
-    let addr: [u8; 20] = keccak(&[&public[1..]])[12..].try_into().unwrap();
-    (public, addr)
-}
+/// The address of an uncompressed public key.
+pub fn address_of(public: &[u8; 65]) -> [u8; 20] { keccak(&[&public[1..]])[12..].try_into().unwrap() }
 
 /// Tiffin's own requests on the frames transport (not Ledger's protocol): a first byte no APDU
 /// starts with. Answered with a status byte (0 ok, 1 bad request, 3 no key) and data, as the
 /// `tiffin eth` commands read them (Tiffin `docs/eth.md`).
 pub const TIFFIN_ACCOUNTS: u8 = 0x01;
-/// Accounts listed per request: each takes three BIP 32 steps' worth of point multiplications.
+/// Accounts listed per request: each takes the key service three point multiplications.
 pub const MAX_ACCOUNTS: u8 = 10;
 
 /// Where a wallet puts account `n` (the two schemes wallets offer for a Ledger).
@@ -168,19 +164,10 @@ pub fn tiffin_request(request: &[u8], dev: &mut impl Device) -> Option<Vec<u8>> 
     if count == 0 || count > MAX_ACCOUNTS || first.checked_add(count as u32 - 1).map_or(true, |l| l >= bip32::HARDENED) {
         return bad;
     }
-    let Some(branch) = dev.branch() else { return Some(vec![3]) };
-    // the steps all accounts share, once: Ledger Live's none, standard's 0'/0
-    let shared: &[u32] = match scheme {
-        Scheme::LedgerLive => &[],
-        Scheme::Standard => &[bip32::HARDENED, 0],
-    };
-    let Some((pk, pc)) = bip32::below(&branch[..32], &branch[32..], shared) else { return Some(vec![3]) };
-    let pk = Zeroizing::new(pk.to_bytes());
     let mut out = vec![0u8];
     for n in first..first + count as u32 {
-        let rest = &scheme.path(n)[BRANCH.len() + shared.len()..];
-        let Some((k, _)) = bip32::below(&pk[..], &pc[..], rest) else { return Some(vec![3]) };
-        let (_, addr) = address_of(&SigningKey::from(k));
+        let Some((public, _)) = dev.public(&scheme.path(n)) else { return Some(vec![3]) };
+        let addr = address_of(&public);
         let (path, address) = (scheme.path_text(n), format!("0x{}", checksummed(&addr)));
         out.extend_from_slice(&n.to_le_bytes());
         out.push(path.len() as u8);
@@ -194,22 +181,22 @@ pub fn tiffin_request(request: &[u8], dev: &mut impl Device) -> Option<Vec<u8>> 
 impl EthApp {
     pub fn new() -> Self { Self::default() }
 
-    /// The key and chain code at `path`, which must be inside the branch (`BRANCH`).
-    fn node(dev: &mut impl Device, path: &[u32]) -> Option<(k256::SecretKey, Zeroizing<[u8; 32]>)> {
-        if path.len() < BRANCH.len() || path[..BRANCH.len()] != BRANCH {
+    fn in_branch(path: &[u32]) -> bool { path.len() >= BRANCH.len() && path[..BRANCH.len()] == BRANCH }
+
+    /// The public key and chain code at `path`, which must be inside the branch (`BRANCH`).
+    fn public(dev: &mut impl Device, path: &[u32]) -> Option<([u8; 65], [u8; 32])> {
+        if !Self::in_branch(path) {
             return None;
         }
-        let branch = dev.branch()?;
-        bip32::below(&branch[..32], &branch[32..], &path[BRANCH.len()..])
+        dev.public(path)
     }
-
-    fn key(dev: &mut impl Device, path: &[u32]) -> Option<SigningKey> { Self::node(dev, path).map(|(k, _)| SigningKey::from(k)) }
 
     /// (r || s, recovery id) of a hash, with the key at `path`.
     fn sign(dev: &mut impl Device, path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)> {
-        let key = Self::key(dev, path)?;
-        let (sig, rec) = key.sign_prehash_recoverable(hash).ok()?;
-        Some((sig.to_bytes().into(), rec.to_byte()))
+        if !Self::in_branch(path) {
+            return None;
+        }
+        dev.sign(path, hash)
     }
 
     /// Answers one APDU: response data, then the status word.
@@ -256,8 +243,8 @@ impl EthApp {
         if !(rest.is_empty() || rest.len() == 8) {
             return status(SW_BAD_DATA);
         }
-        let Some((key, chain)) = Self::node(dev, &path) else { return status(SW_BAD_DATA) };
-        let (public, addr) = address_of(&SigningKey::from(key));
+        let Some((public, chain)) = Self::public(dev, &path) else { return status(SW_BAD_DATA) };
+        let addr = address_of(&public);
         if p1 == 1 && !dev.approve(Ask::Address) {
             return status(SW_DENIED);
         }

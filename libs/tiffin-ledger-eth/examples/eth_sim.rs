@@ -11,10 +11,9 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use tiffin_ledger_eth::app::{Ask, Device, EthApp, BRANCH};
+use tiffin_ledger_eth::app::{Ask, Device, EthApp};
 use tiffin_ledger_eth::bip32;
 use tiffin_ledger_eth::hid;
-use zeroize::Zeroizing;
 
 const ABANDON: &str = "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4";
 
@@ -26,13 +25,8 @@ struct Sim {
 }
 
 impl Device for Sim {
-    fn branch(&mut self) -> Option<Zeroizing<[u8; 64]>> {
-        let (k, c) = bip32::node(&self.seed, &BRANCH)?;
-        let mut out = Zeroizing::new([0u8; 64]);
-        out[..32].copy_from_slice(&k.to_bytes());
-        out[32..].copy_from_slice(&c[..]);
-        Some(out)
-    }
+    fn public(&mut self, path: &[u32]) -> Option<([u8; 65], [u8; 32])> { bip32::public(&self.seed, path) }
+    fn sign(&mut self, path: &[u32], hash: &[u8; 32]) -> Option<([u8; 64], u8)> { bip32::sign(&self.seed, path, hash) }
     fn approve(&mut self, ask: Ask) -> bool {
         let say = self.presence.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         eprintln!("sim: touch asked for {:?}: {}", ask, if say.trim() == "no" { "refused" } else { "approved" });

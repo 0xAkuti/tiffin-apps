@@ -1,9 +1,9 @@
 //! tiffin-nostr: the recovery phrase's Nostr key (NIP-06) on the Dabao (Tiffin `docs/nostr.md`).
 //!
 //! Nostr clients reach it through the computer: the web app's remote signer (NIP-46) or
-//! `tiffin nostr`. The key is `m/44'/1237'/0'/0/0` below the branch the key service gives this
-//! app (`wallets`), so it is the key every NIP-06 Nostr app makes from the same phrase. It
-//! stays in this process.
+//! `tiffin nostr`. The key is `m/44'/1237'/0'/0/0`, inside the branch this app's manifest names
+//! (`wallets`), so it is the key every NIP-06 Nostr app makes from the same phrase. The key
+//! service keeps it, signs and computes shared secrets; this app asks for the touch first.
 //!
 //! Frames (USB router, app id `io.github.0xakuti.tiffin.nostr`): op u8 and data in, status u8
 //! and data out; the table is `tiffin_nostr_core::handle`'s. Signing an event, encrypting and
@@ -12,8 +12,9 @@
 
 use std::sync::OnceLock;
 
-use tiffin_app::{h, App, Approval, Curve, HidError};
-use tiffin_nostr_core::{Approved, Device, NotApproved, Op};
+use tiffin_app::{App, Approval, Curve, HidError};
+use tiffin_nostr_core::{Approved, Device, NotApproved, Op, PATH};
+use zeroize::Zeroizing;
 
 /// How long a request waits for a touch.
 const TOUCH_MS: u32 = 30_000;
@@ -21,19 +22,25 @@ const TOUCH_MS: u32 = 30_000;
 struct DeviceSide<'a>(&'a App);
 
 impl Device for DeviceSide<'_> {
-    fn key(&mut self) -> Option<tiffin_nostr_core::SigningKey> {
-        static KEY: OnceLock<tiffin_nostr_core::SigningKey> = OnceLock::new();
-        if let Some(k) = KEY.get() {
-            return Some(k.clone());
+    fn public(&mut self) -> Option<[u8; 32]> {
+        static PUBLIC: OnceLock<[u8; 32]> = OnceLock::new();
+        if let Some(k) = PUBLIC.get() {
+            return Some(*k);
         }
-        let branch = self
+        let p = self
             .0
-            .wallet_node(Curve::Secp256k1, &[h(44), h(tiffin_nostr_core::COIN)])
-            .map_err(|e| log::warn!("no Nostr branch from the key service: {:?}", e))
+            .wallet_public(Curve::Secp256k1, &PATH)
+            .map_err(|e| log::warn!("no Nostr key from the key service: {:?}", e))
             .ok()?;
-        let k = tiffin_nostr_core::key_from_branch(&branch)?;
-        Some(KEY.get_or_init(|| k).clone())
+        // x-only: the x coordinate
+        Some(*PUBLIC.get_or_init(|| p.key[1..33].try_into().unwrap()))
     }
+
+    fn sign(&mut self, id: &[u8; 32], aux: &[u8; 32]) -> Option<[u8; 64]> {
+        self.0.wallet_sign_schnorr(Curve::Secp256k1, &PATH, id, aux).ok()
+    }
+
+    fn shared_x(&mut self, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>> { self.0.wallet_ecdh(Curve::Secp256k1, &PATH, peer).ok() }
 
     fn approve(&mut self, what: Op) -> Result<Approved, NotApproved> {
         log::info!("touch the Dabao to approve: {:?} (hold 2 s: no more touches for 5 minutes)", what);

@@ -56,15 +56,12 @@ fn nip06_keys() {
     ] {
         let mut seed = [0u8; 64];
         pbkdf2::pbkdf2_hmac::<sha2::Sha512>(words.as_bytes(), b"mnemonic", 2048, &mut seed);
-        // what the device gives the app: the node m/44'/1237'
-        let (k, chain) = tiffin_ledger_eth::bip32::node(&seed, &[44 | 0x8000_0000, COIN | 0x8000_0000]).unwrap();
-        let mut branch = [0u8; 64];
-        branch[..32].copy_from_slice(&k.to_bytes());
-        branch[32..].copy_from_slice(&chain[..]);
+        // what the key service derives (its own BIP32, the same as tiffin_ledger_eth's)
+        assert_eq!(PATH, [44 | 0x8000_0000, COIN | 0x8000_0000, 0x8000_0000, 0, 0]);
+        let bip32_key = tiffin_ledger_eth::bip32::derive(&seed, &PATH).unwrap();
         // NIP-06's private key is the BIP32 one; the BIP340 key may hold its negation (even y)
-        let (bip32_key, _) = tiffin_ledger_eth::bip32::below(&branch[..32], &branch[32..], &BELOW_BRANCH).unwrap();
         assert_eq!(to_hex(&bip32_key.to_bytes()), sk);
-        assert_eq!(to_hex(&public(&key_from_branch(&branch).unwrap())), pk);
+        assert_eq!(to_hex(&public(&signing_key(&bip32_key).unwrap())), pk);
     }
 }
 
@@ -147,7 +144,9 @@ struct Fake {
 }
 
 impl Device for Fake {
-    fn key(&mut self) -> Option<SigningKey> { self.key.clone() }
+    fn public(&mut self) -> Option<[u8; 32]> { self.key.as_ref().map(public) }
+    fn sign(&mut self, id: &[u8; 32], aux: &[u8; 32]) -> Option<[u8; 64]> { sign(self.key.as_ref()?, id, aux) }
+    fn shared_x(&mut self, peer: &[u8; 32]) -> Option<zeroize::Zeroizing<[u8; 32]>> { shared_x(self.key.as_ref()?, peer) }
     fn approve(&mut self, what: Op) -> Result<Approved, NotApproved> {
         self.asked.push(what);
         self.answer

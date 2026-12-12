@@ -2,9 +2,10 @@
 //! signatures (BIP340 Schnorr over the event id, NIP-01) and NIP-44 v2 encryption, plus the
 //! requests the Tiffin nostr app answers ([`handle`]).
 //!
-//! The key: `m/44'/1237'/0'/0/0` of the device's BIP39 seed, as NIP-06 says, so any Nostr app
-//! that takes a recovery phrase makes the same key. The device gives the app the branch
-//! `m/44'/1237'` (`wallets`); the rest is derived here.
+//! The key: `m/44'/1237'/0'/0/0` of the device's BIP39 seed ([`PATH`]), as NIP-06 says, so any
+//! Nostr app that takes a recovery phrase makes the same key. The app's manifest names the branch
+//! `m/44'/1237'` (`wallets`); the key service keeps the key and signs ([`Device`]). The functions
+//! on a [`SigningKey`] do the same in software, for tests and host tools.
 
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -12,19 +13,13 @@ pub use k256::schnorr::SigningKey;
 use k256::{PublicKey, SecretKey};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
-use tiffin_ledger_eth::bip32::{self, HARDENED};
 use zeroize::Zeroizing;
 
+const HARDENED: u32 = 0x8000_0000;
 /// BIP44 coin type of Nostr (NIP-06): the branch `m/44'/1237'`.
 pub const COIN: u32 = 1237;
-/// The path below the branch: account 0, then `0/0` (NIP-06).
-pub const BELOW_BRANCH: [u32; 3] = [HARDENED, 0, 0];
-
-/// The Nostr key at `m/44'/1237'/0'/0/0`, from the branch node (key || chain code).
-pub fn key_from_branch(branch: &[u8; 64]) -> Option<SigningKey> {
-    let (k, _) = bip32::below(&branch[..32], &branch[32..], &BELOW_BRANCH)?;
-    signing_key(&k)
-}
+/// The Nostr key's path: account 0, then `0/0` (NIP-06).
+pub const PATH: [u32; 5] = [44 | HARDENED, COIN | HARDENED, HARDENED, 0, 0];
 
 /// A secret key as a BIP340 key (its x-only public key is the Nostr public key).
 pub fn signing_key(k: &SecretKey) -> Option<SigningKey> {
@@ -46,16 +41,26 @@ pub const NIP44_VERSION: u8 = 2;
 /// The longest plaintext NIP-44 allows.
 pub const NIP44_MAX_PLAINTEXT: usize = 65535;
 
-/// NIP-44's conversation key with `peer` (an x-only public key): HKDF-extract (salt `nip44-v2`)
-/// of the x coordinate of the shared point. The same in both directions.
-pub fn conversation_key(k: &SigningKey, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>> {
+/// The x coordinate of the point `k` shares with `peer` (an x-only public key).
+pub fn shared_x(k: &SigningKey, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>> {
     let mut sec1 = [2u8; 33];
     sec1[1..].copy_from_slice(peer);
     let peer = PublicKey::from_sec1_bytes(&sec1).ok()?;
     let secret = SecretKey::from_bytes(&k.to_bytes()).ok()?;
     let shared = k256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), peer.as_affine());
-    let (prk, _) = Hkdf::<Sha256>::extract(Some(b"nip44-v2"), shared.raw_secret_bytes());
-    Some(Zeroizing::new(prk.into()))
+    Some(Zeroizing::new((*shared.raw_secret_bytes()).into()))
+}
+
+/// NIP-44's conversation key from the shared point's x: HKDF-extract (salt `nip44-v2`). The
+/// same in both directions.
+pub fn conversation_key_of(shared_x: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let (prk, _) = Hkdf::<Sha256>::extract(Some(b"nip44-v2"), shared_x);
+    Zeroizing::new(prk.into())
+}
+
+/// NIP-44's conversation key of `k` with `peer` (an x-only public key).
+pub fn conversation_key(k: &SigningKey, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>> {
+    shared_x(k, peer).map(|x| conversation_key_of(&x))
 }
 
 /// (ChaCha20 key, ChaCha20 nonce, HMAC key) for one message: HKDF-expand of the conversation
@@ -184,10 +189,15 @@ pub enum NotApproved {
     Refused,
 }
 
-/// What the app needs from the device.
+/// What the app needs from the device. The Nostr key ([`PATH`]) stays in the key service.
 pub trait Device {
-    /// The Nostr key (None: no seed yet, or the key service refused).
-    fn key(&mut self) -> Option<SigningKey>;
+    /// The Nostr public key, x-only (None: no seed yet, or the key service refused).
+    fn public(&mut self) -> Option<[u8; 32]>;
+    /// The BIP340 signature of `id` with the Nostr key (`aux`: 32 fresh random bytes).
+    fn sign(&mut self, id: &[u8; 32], aux: &[u8; 32]) -> Option<[u8; 64]>;
+    /// The x coordinate of the point the Nostr key shares with `peer` (x-only); None for a
+    /// peer key that isn't a point.
+    fn shared_x(&mut self, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>>;
     /// Waits for the owner's touch, or the app's open window.
     fn approve(&mut self, what: Op) -> Result<Approved, NotApproved>;
     /// 32 fresh random bytes.
@@ -231,7 +241,7 @@ fn refusal(e: NotApproved) -> Vec<u8> {
 ///
 /// `how`: 0 a tap, 1 a hold that unlocked the app, 2 the app was unlocked; `seconds`: left
 /// unlocked. Every op but `key` waits for a touch (or the open window).
-pub fn handle(request: &[u8], dev: &mut impl Device) -> Vec<u8> {
+pub fn handle<D: Device>(request: &[u8], dev: &mut D) -> Vec<u8> {
     let Some((&op, data)) = request.split_first() else { return vec![BAD_REQUEST] };
     // check the request before asking for a touch: a touch is never spent on a bad request
     let ok = match op {
@@ -244,10 +254,11 @@ pub fn handle(request: &[u8], dev: &mut impl Device) -> Vec<u8> {
     if !ok {
         return vec![BAD_REQUEST];
     }
-    let Some(key) = dev.key() else { return vec![NO_KEY] };
+    let Some(me) = dev.public() else { return vec![NO_KEY] };
     let peer = || -> [u8; 32] { data[..32].try_into().unwrap() };
+    let conversation = |dev: &mut D| dev.shared_x(&peer()).map(|x| conversation_key_of(&x));
     match op {
-        OP_KEY => [&[OK][..], &public(&key)].concat(),
+        OP_KEY => [&[OK][..], &me].concat(),
         OP_SIGN => {
             let id: [u8; 32] = data.try_into().unwrap();
             let a = match dev.approve(Op::Sign) {
@@ -255,13 +266,13 @@ pub fn handle(request: &[u8], dev: &mut impl Device) -> Vec<u8> {
                 Err(e) => return refusal(e),
             };
             let Some(aux) = dev.random() else { return vec![NO_KEY] };
-            match sign(&key, &id, &aux) {
+            match dev.sign(&id, &aux) {
                 Some(sig) => [&approved_header(a)[..], &sig].concat(),
                 None => vec![NO_KEY],
             }
         }
         OP_ENCRYPT => {
-            let Some(conv) = conversation_key(&key, &peer()) else { return vec![BAD_REQUEST] };
+            let Some(conv) = conversation(dev) else { return vec![BAD_REQUEST] };
             let a = match dev.approve(Op::Encrypt) {
                 Ok(a) => a,
                 Err(e) => return refusal(e),
@@ -273,7 +284,7 @@ pub fn handle(request: &[u8], dev: &mut impl Device) -> Vec<u8> {
             }
         }
         OP_DECRYPT => {
-            let Some(conv) = conversation_key(&key, &peer()) else { return vec![BAD_REQUEST] };
+            let Some(conv) = conversation(dev) else { return vec![BAD_REQUEST] };
             // a payload that isn't this conversation's is refused before a touch; the plaintext
             // leaves only after one
             let p = match decrypt(&conv, &data[32..]) {
