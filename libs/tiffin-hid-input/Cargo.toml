@@ -1,0 +1,8 @@
+[package]
+name = "tiffin-hid-input"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Keyboard, mouse and media key reports for Tiffin apps: US-layout typing, random passwords, mouse paths"
+
+[dependencies]

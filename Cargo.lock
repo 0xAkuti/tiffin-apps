@@ -1000,6 +1000,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-hid-input"
+version = "0.1.0"
+
+[[package]]
 name = "tiffin-iso7816"
 version = "0.1.0"
 
