@@ -903,7 +903,7 @@ dependencies = [
 [[package]]
 name = "tiffin-app"
 version = "0.3.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#38095ce674e571288050d90066ef52c93bf23487"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#cd766b8aa87faf9961ff894dd92028b821738883"
 dependencies = [
  "log",
  "tiffin-dlmalloc",
@@ -948,7 +948,7 @@ dependencies = [
 [[package]]
 name = "tiffin-dlmalloc"
 version = "0.3.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#38095ce674e571288050d90066ef52c93bf23487"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#cd766b8aa87faf9961ff894dd92028b821738883"
 
 [[package]]
 name = "tiffin-eth"
@@ -1025,7 +1025,7 @@ dependencies = [
 [[package]]
 name = "tiffin-manifest"
 version = "0.3.0"
-source = "git+https://github.com/0xAkuti/tiffin-sdk#38095ce674e571288050d90066ef52c93bf23487"
+source = "git+https://github.com/0xAkuti/tiffin-sdk#cd766b8aa87faf9961ff894dd92028b821738883"
 dependencies = [
  "digest",
 ]
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-usbtest"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-usbtest-keyboard"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
