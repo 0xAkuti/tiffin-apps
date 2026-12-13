@@ -1,0 +1,82 @@
+[package]
+name = "tiffin-media"
+version = "1.0.0"
+description = "Media keys: play, pause, skip and volume on the computer"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-hid-input = { path = "../../libs/tiffin-hid-input" }
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.media"
+title = "Media keys"
+developer = "akuti"
+about = "Play, pause, skip and change the volume on your computer."
+permissions = ["usb-frames"]
+ram = "80K"
+
+[[package.metadata.tiffin.usb]]
+hid = "media-keys"
+
+# the computer side: `tiffin media play|next|previous|up|down|mute|stop`
+[package.metadata.tiffin.cli]
+name = "media"
+about = "presses media keys from the Dabao"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the media app refused the request"
+5 = "the Dabao's media keys aren't connected: replug it after installing the app"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "play"
+label = "Play or pause"
+help = "play or pause"
+request = [{ u8 = 1 }]
+done = "pressed play"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "next"
+label = "Next"
+help = "next track"
+request = [{ u8 = 2 }]
+done = "pressed next"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "previous"
+label = "Previous"
+help = "previous track"
+request = [{ u8 = 3 }]
+done = "pressed previous"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "up"
+label = "Volume up"
+help = "volume up"
+request = [{ u8 = 4 }]
+done = "pressed volume up"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "down"
+label = "Volume down"
+help = "volume down"
+request = [{ u8 = 5 }]
+done = "pressed volume down"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "mute"
+label = "Mute"
+help = "mute or unmute"
+request = [{ u8 = 6 }]
+done = "pressed mute"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "stop"
+label = "Stop"
+help = "stop playing"
+request = [{ u8 = 7 }]
+done = "pressed stop"
