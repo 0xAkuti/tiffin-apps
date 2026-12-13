@@ -1,0 +1,27 @@
+[package]
+name = "tiffin-piv"
+version = "1.0.0"
+description = "A PIV smart card: P-256 keys and certificates ready for ssh, browsers and logins through OpenSC, each use after a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+log.workspace = true
+zeroize.workspace = true
+sha2 = "0.10.8"
+hkdf = "0.12.4"
+tiffin-piv-card = { path = "../../libs/tiffin-piv-card" }
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.piv"
+title = "PIV card"
+developer = "akuti"
+about = "A PIV smart card for ssh, browsers and logins, with a touch."
+permissions = ["keys", "user-presence", "storage"]
+ram = "96K"
+
+[[package.metadata.tiffin.usb]]
+smart-card = { aid = "A000000308000010000100" }

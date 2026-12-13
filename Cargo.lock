@@ -1109,6 +1109,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-piv"
+version = "1.0.0"
+dependencies = [
+ "hkdf",
+ "log",
+ "sha2",
+ "tiffin-app",
+ "tiffin-piv-card",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-piv-card"
 version = "0.1.0"
 dependencies = [
