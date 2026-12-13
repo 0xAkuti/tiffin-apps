@@ -1,0 +1,17 @@
+#!/bin/sh
+# A pinentry for tests: the Admin PIN where the prompt asks for it, else the user PIN.
+echo "OK ready"
+desc=""
+while read -r cmd rest; do
+    case "$cmd" in
+        SETDESC) desc="$rest"; echo OK ;;
+        GETPIN)
+            case "$desc" in
+                *Admin*|*admin*) echo "D ${ADMIN_PIN:-12345678}" ;;
+                *) echo "D ${USER_PIN:-123456}" ;;
+            esac
+            echo OK ;;
+        BYE) echo OK; exit 0 ;;
+        *) echo OK ;;
+    esac
+done

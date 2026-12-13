@@ -1170,6 +1170,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-vicc"
+version = "0.1.0"
+dependencies = [
+ "hkdf",
+ "sha2",
+ "tiffin-openpgp-card",
+ "zeroize",
+]
+
+[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
