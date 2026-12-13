@@ -1,0 +1,27 @@
+[package]
+name = "tiffin-openpgp"
+version = "1.0.0"
+description = "An OpenPGP card for GnuPG: Ed25519 and Curve25519 keys made on the device, each use after a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+log.workspace = true
+zeroize.workspace = true
+sha2 = "0.10.8"
+hkdf = "0.12.4"
+tiffin-openpgp-card = { path = "../../libs/tiffin-openpgp-card" }
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.openpgp"
+title = "OpenPGP card"
+developer = "akuti"
+about = "An OpenPGP card for GnuPG: sign, decrypt and log in with ssh, with a touch."
+permissions = ["keys", "user-presence", "storage"]
+ram = "96K"
+
+[[package.metadata.tiffin.usb]]
+smart-card = { aid = "D27600012401" }

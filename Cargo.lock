@@ -1054,6 +1054,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-openpgp"
+version = "1.0.0"
+dependencies = [
+ "hkdf",
+ "log",
+ "sha2",
+ "tiffin-app",
+ "tiffin-openpgp-card",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-openpgp-card"
 version = "0.1.0"
 dependencies = [
