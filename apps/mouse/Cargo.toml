@@ -1,0 +1,64 @@
+[package]
+name = "tiffin-mouse"
+version = "1.0.0"
+description = "A mouse: draws shapes after a touch, and keeps the computer awake"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-hid-input = { path = "../../libs/tiffin-hid-input" }
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.mouse"
+title = "Mouse"
+developer = "akuti"
+about = "Draws a circle, square or star in any paint app, and can keep your computer awake. Starts with a touch."
+permissions = ["usb-frames", "user-presence"]
+ram = "112K"
+
+[[package.metadata.tiffin.usb]]
+hid = "mouse"
+
+# the computer side: `tiffin mouse draw SHAPE [SIZE]`, `tiffin mouse awake [MINUTES]`, `tiffin mouse stop`
+[package.metadata.tiffin.cli]
+name = "mouse"
+about = "moves the pointer from the Dabao's mouse after a touch"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the mouse app refused the request"
+2 = "nobody touched the device"
+3 = "refused on the Dabao"
+5 = "the Dabao's mouse isn't connected: replug it after installing the app"
+6 = "another app is waiting for a touch"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "draw"
+label = "Draw"
+help = "draw a SHAPE with the left button held, SIZE pixels from its centre (touch the device when asked)"
+touch = true
+args = [
+    { name = "shape", type = "choice", choices = { circle = 1, square = 2, star = 3 }, label = "Shape" },
+    { name = "size", type = "int", default = 100, min = 10, max = 400, label = "Size" },
+]
+request = [{ u8 = 1 }, { u8 = "shape" }, { u16 = "size" }]
+done = "drew a {shape}"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "awake"
+label = "Keep awake"
+help = "keep the computer awake for MINUTES with a tiny pointer move every few seconds (touch the device when asked)"
+touch = true
+args = [{ name = "minutes", type = "int", default = 60, min = 1, max = 720, label = "Minutes" }]
+request = [{ u8 = 2 }, { u16 = "minutes" }]
+done = "keeping the computer awake for {minutes} min"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "stop"
+label = "Stop"
+help = "stop keeping the computer awake"
+request = [{ u8 = 3 }]
+done = "stopped"
