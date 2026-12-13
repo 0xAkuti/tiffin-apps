@@ -18,6 +18,7 @@
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
+use tiffin_iso7816::{find, read_tlv, tlv, Command, Exchange};
 use zeroize::Zeroizing;
 
 /// The AID the app declares: RID and application, enough for `SELECT` by partial name.
@@ -76,20 +77,17 @@ const REC_HOLDER: u16 = 3;
 /// Certificates: `REC_CERT + 2 * occurrence + part` (occurrence 0 AUT, 1 DEC, 2 SIG).
 const REC_CERT: u16 = 0x10;
 
-pub const SW_OK: u16 = 0x9000;
+pub use tiffin_iso7816::SW_OK;
+use tiffin_iso7816::{SW_CONDITIONS, SW_WRONG_LENGTH};
 const SW_TERMINATED: u16 = 0x6285;
 const SW_MEMORY: u16 = 0x6581;
 const SW_NO_TOUCH: u16 = 0x6600;
-const SW_WRONG_LENGTH: u16 = 0x6700;
-const SW_LAST_IN_CHAIN: u16 = 0x6883;
 const SW_SECURITY: u16 = 0x6982;
 const SW_BLOCKED: u16 = 0x6983;
-const SW_CONDITIONS: u16 = 0x6985;
 const SW_BAD_DATA: u16 = 0x6A80;
 const SW_NOT_FOUND: u16 = 0x6A88;
 const SW_WRONG_P1P2: u16 = 0x6B00;
 const SW_INS: u16 = 0x6D00;
-const SW_CLA: u16 = 0x6E00;
 const SW_UNKNOWN: u16 = 0x6F00;
 
 /// What the card needs from the device.
@@ -356,167 +354,20 @@ struct Session {
 pub struct Card<P: Platform> {
     pub platform: P,
     session: Session,
-    /// Command data so far of a chain (its INS, P1, P2).
-    chain: Option<(u8, u8, u8, Vec<u8>)>,
-    /// What GET RESPONSE has left to give.
-    pending: Vec<u8>,
+    x: Exchange,
     /// The card's serial number (from the platform's seed, so the same on every start).
     serial: Option<[u8; 4]>,
 }
 
-/// A parsed command APDU.
-struct Command<'a> {
-    cla: u8,
-    ins: u8,
-    p1: u8,
-    p2: u8,
-    data: &'a [u8],
-    /// Expected response length (absent Le counts as 256: the card says how long it is).
-    le: usize,
-}
-
-fn parse(apdu: &[u8]) -> Result<Command<'_>, u16> {
-    if apdu.len() < 4 {
-        return Err(SW_WRONG_LENGTH);
-    }
-    let (cla, ins, p1, p2) = (apdu[0], apdu[1], apdu[2], apdu[3]);
-    let le_of = |b: u8| if b == 0 { 256 } else { b as usize };
-    let (data, le) = match apdu.len() {
-        4 => (&apdu[4..4], 256),
-        5 => (&apdu[5..5], le_of(apdu[4])),
-        n => {
-            let lc = apdu[4] as usize;
-            // extended lengths: the reader passes short APDUs only, and the card doesn't announce them
-            if lc == 0 {
-                return Err(SW_WRONG_LENGTH);
-            }
-            if n == 5 + lc {
-                (&apdu[5..5 + lc], 256)
-            } else if n == 6 + lc {
-                (&apdu[5..5 + lc], le_of(apdu[5 + lc]))
-            } else {
-                return Err(SW_WRONG_LENGTH);
-            }
-        }
-    };
-    Ok(Command { cla, ins, p1, p2, data, le })
-}
-
-/// BER-TLV length.
-fn put_len(out: &mut Vec<u8>, n: usize) {
-    if n < 0x80 {
-        out.push(n as u8);
-    } else if n < 0x100 {
-        out.extend_from_slice(&[0x81, n as u8]);
-    } else {
-        out.extend_from_slice(&[0x82, (n >> 8) as u8, n as u8]);
-    }
-}
-
-/// A TLV with a one- or two-byte tag.
-fn tlv(tag: u16, value: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(value.len() + 5);
-    if tag > 0xFF {
-        out.extend_from_slice(&tag.to_be_bytes());
-    } else {
-        out.push(tag as u8);
-    }
-    put_len(&mut out, value.len());
-    out.extend_from_slice(value);
-    out
-}
-
-/// Reads one BER-TLV at the start of `b`: tag, value and the rest.
-fn read_tlv(b: &[u8]) -> Option<(u16, &[u8], &[u8])> {
-    let (tag, at) = if *b.first()? & 0x1F == 0x1F { (u16::from_be_bytes([b[0], *b.get(1)?]), 2) } else { (b[0] as u16, 1) };
-    let first = *b.get(at)? as usize;
-    let (len, at) = match first {
-        n if n < 0x80 => (n, at + 1),
-        0x81 => (*b.get(at + 1)? as usize, at + 2),
-        0x82 => (u16::from_be_bytes([*b.get(at + 1)?, *b.get(at + 2)?]) as usize, at + 3),
-        _ => return None,
-    };
-    let value = b.get(at..at + len)?;
-    Some((tag, value, &b[at + len..]))
-}
-
-/// The value of `tag` among the TLVs of `b`.
-fn find(b: &[u8], tag: u16) -> Option<&[u8]> {
-    let mut rest = b;
-    while !rest.is_empty() {
-        let (t, v, r) = read_tlv(rest)?;
-        if t == tag {
-            return Some(v);
-        }
-        rest = r;
-    }
-    None
-}
-
-fn sw(code: u16) -> Vec<u8> { code.to_be_bytes().to_vec() }
-
 impl<P: Platform> Card<P> {
-    pub fn new(platform: P) -> Self { Card { platform, session: Session::default(), chain: None, pending: Vec::new(), serial: None } }
+    pub fn new(platform: P) -> Self { Card { platform, session: Session::default(), x: Exchange::default(), serial: None } }
 
     /// The response APDU (data, then the status word) to one command APDU.
     pub fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> {
-        let c = match parse(apdu) {
-            Ok(c) => c,
-            Err(e) => {
-                self.chain = None;
-                return sw(e);
-            }
-        };
-        if c.cla & 0x80 != 0 {
-            return sw(SW_CLA);
-        }
-        // GET RESPONSE: the rest of the last answer
-        if c.ins == 0xC0 {
-            if self.pending.is_empty() {
-                return sw(SW_CONDITIONS);
-            }
-            let rest = core::mem::take(&mut self.pending);
-            return self.answer(rest, c.le);
-        }
-        self.pending.clear();
-        // command chaining: collect the data of all parts
-        let chained;
-        let data = if c.cla & 0x10 != 0 {
-            let (ins, p1, p2, mut buf) = self.chain.take().unwrap_or((c.ins, c.p1, c.p2, Vec::new()));
-            if (ins, p1, p2) != (c.ins, c.p1, c.p2) || buf.len() + c.data.len() > CHAIN_MAX {
-                return sw(SW_LAST_IN_CHAIN);
-            }
-            buf.extend_from_slice(c.data);
-            self.chain = Some((ins, p1, p2, buf));
-            return sw(SW_OK);
-        } else if let Some((ins, p1, p2, mut buf)) = self.chain.take() {
-            if (ins, p1, p2) != (c.ins, c.p1, c.p2) || buf.len() + c.data.len() > CHAIN_MAX {
-                return sw(SW_LAST_IN_CHAIN);
-            }
-            buf.extend_from_slice(c.data);
-            chained = buf;
-            &chained[..]
-        } else {
-            c.data
-        };
-        let c = Command { data, ..c };
-        match self.dispatch(&c) {
-            Ok(out) => self.answer(out, c.le),
-            Err(e) => sw(e),
-        }
-    }
-
-    /// `out` and 9000, or its first `le` bytes and 61xx.
-    fn answer(&mut self, mut out: Vec<u8>, le: usize) -> Vec<u8> {
-        let n = le.min(256);
-        if out.len() <= n {
-            out.extend_from_slice(&SW_OK.to_be_bytes());
-            return out;
-        }
-        self.pending = out.split_off(n);
-        let left = self.pending.len().min(256) as u8;
-        out.extend_from_slice(&[0x61, left]);
-        out
+        let mut x = core::mem::take(&mut self.x);
+        let r = x.run(apdu, CHAIN_MAX, |c| self.dispatch(c));
+        self.x = x;
+        r
     }
 
     fn dispatch(&mut self, c: &Command) -> Result<Vec<u8>, u16> {
@@ -708,7 +559,6 @@ impl<P: Platform> Card<P> {
             return Err(SW_WRONG_P1P2);
         }
         self.session = Session::default();
-        self.chain = None;
         if pins.terminated {
             return Err(SW_TERMINATED);
         }

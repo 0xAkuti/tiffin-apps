@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
 use super::*;
+use tiffin_iso7816::{sw, SW_CLA, SW_LAST_IN_CHAIN};
 
 /// Records in memory, seeds from a fixed secret, a touch that comes (or not).
 #[derive(Default)]
