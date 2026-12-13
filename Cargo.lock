@@ -1054,6 +1054,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-openpgp-card"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "hkdf",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-otp"
 version = "0.2.0"
 dependencies = [
