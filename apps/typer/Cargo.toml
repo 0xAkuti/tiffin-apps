@@ -1,0 +1,56 @@
+[package]
+name = "tiffin-typer"
+version = "1.0.0"
+description = "A keyboard: types text or a fresh random password into the computer after a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-hid-input = { path = "../../libs/tiffin-hid-input" }
+log.workspace = true
+zeroize.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.typer"
+title = "Typer"
+developer = "akuti"
+about = "Types text or a new random password where your cursor is. Each time needs a touch."
+permissions = ["keys", "usb-frames", "user-presence"]
+ram = "96K"
+
+[[package.metadata.tiffin.usb]]
+hid = "keyboard"
+
+# the computer side: `tiffin typer type TEXT`, `tiffin typer password [LENGTH]`
+[package.metadata.tiffin.cli]
+name = "typer"
+about = "types into the computer from the Dabao's keyboard after a touch"
+
+[package.metadata.tiffin.cli.errors]
+1 = "the typer app refused the request"
+2 = "nobody touched the device"
+3 = "refused on the Dabao"
+4 = "the text has a character a US keyboard can't type"
+5 = "the Dabao's keyboard isn't connected: replug it after installing the app"
+6 = "another app is waiting for a touch"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "type"
+label = "Type text"
+help = "type TEXT where the cursor is, on a US layout (touch the device when asked)"
+touch = true
+args = [{ name = "text", type = "text", min = 1, max = 256, many = true, label = "Text" }]
+request = [{ u8 = 1 }, { bytes = "text" }]
+done = "typed"
+
+[[package.metadata.tiffin.cli.commands]]
+name = "password"
+label = "Type a password"
+help = "type a new random password of LENGTH letters and digits (touch the device when asked); it isn't kept"
+touch = true
+args = [{ name = "length", type = "int", default = 20, min = 8, max = 64, label = "Length" }]
+request = [{ u8 = 2 }, { u8 = "length" }]
+done = "typed a new {length}-character password"
