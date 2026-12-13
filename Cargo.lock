@@ -1000,6 +1000,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-iso7816"
+version = "0.1.0"
+
+[[package]]
 name = "tiffin-leansphincs"
 version = "0.1.0"
 dependencies = [
@@ -1073,6 +1077,7 @@ dependencies = [
  "ed25519-dalek",
  "hkdf",
  "sha2",
+ "tiffin-iso7816",
  "zeroize",
 ]
 
