@@ -1,4 +1,4 @@
-//! tiffin-media: media keys (Tiffin `docs/input.md`). Each request presses one key and
+//! tiffin-media: media keys (https://tiffin.akuti.xyz/docs/apps/media-keys/). Each request presses one key and
 //! releases it: play or pause, next, previous, volume up and down, mute, stop. Only these keys,
 //! so a computer program can't use the app to press others (such as launch keys).
 

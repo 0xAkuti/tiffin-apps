@@ -1,4 +1,4 @@
-//! tiffin-typer: a keyboard that types after a touch (Tiffin `docs/input.md`).
+//! tiffin-typer: a keyboard that types after a touch (https://tiffin.akuti.xyz/docs/apps/typer/).
 //!
 //! `tiffin typer type TEXT` types the text where the cursor is; `tiffin typer password` types a
 //! new random password from the device's random number generator, which nobody keeps (the

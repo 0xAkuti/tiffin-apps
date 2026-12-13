@@ -1,4 +1,4 @@
-//! tiffin-mouse: a mouse that draws and keeps the computer awake (Tiffin `docs/input.md`).
+//! tiffin-mouse: a mouse that draws and keeps the computer awake (https://tiffin.akuti.xyz/docs/apps/mouse/).
 //!
 //! `tiffin mouse draw circle` draws with the left button held, for a paint app; `tiffin mouse
 //! awake 60` moves the pointer one pixel and back every few seconds for an hour, so the
