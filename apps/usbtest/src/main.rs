@@ -3,7 +3,8 @@
 //! endpoint for apps) can take them one at a time (`tiffin-usbtest-vendor`, `-keyboard`, `-card`):
 //!
 //! - vendor HID (page 0xFF00, 64-byte reports): answers each output report with the same bytes;
-//! - keyboard: answers each LED report with an empty report. It never presses a key;
+//! - keyboard: answers each LED report with an empty report, after F24 for the touch gate test:
+//!   Num Lock alone tries it without a touch, Caps Lock alone after one;
 //! - smart card applet `F0 54 69 66 66 69 6E 54`: `SELECT` answers `9000`, INS `01` its data
 //!   back and `9000`, anything else `6D00`.
 
@@ -34,11 +35,29 @@ fn vendor(app: &App, i: usize) -> ! {
     }
 }
 
+/// F24, which computers leave unbound: the key the touch gate test presses.
+const F24: [u8; 8] = [0, 0, 0x73, 0, 0, 0, 0, 0];
+
 fn keyboard(app: &App, i: usize) -> ! {
     loop {
         match app.usb_recv(i, u32::MAX) {
-            // an LED report: answer with no key pressed
-            Ok(_) => {
+            // an LED report: Num Lock alone tries F24 at once, Caps Lock alone after a touch
+            // (the firmware refuses a key without one). Otherwise, and if F24 isn't sent, the
+            // answer is a report with no key pressed.
+            Ok(r) => {
+                let led = r.data().first().copied().unwrap_or(0);
+                let touched = led != 0x02 || app.wait_for_press(20_000).map_err(|e| log::info!("keyboard: no touch: {:?}", e)).is_ok();
+                let key = matches!(led, 0x01 | 0x02) && touched;
+                let sent = key && match app.usb_send(i, &F24) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::info!("keyboard: F24 not sent: {:?}", e);
+                        false
+                    }
+                };
+                if sent {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 if let Err(e) = app.usb_send(i, &[0; 8]) {
                     log::info!("keyboard: report not sent: {:?}", e);
                 }
