@@ -15,3 +15,5 @@ jobs:
         run: |
           cargo tiffin keygen --out "$RUNNER_TEMP/ci.key"
           TIFFIN_DEVELOPER_KEY_FILE="$RUNNER_TEMP/ci.key" cargo tiffin build --locked
+      - name: Check signed USB roles
+        run: sh .github/check-usb.sh

@@ -41,6 +41,10 @@ index.json           the app index: `tiffin index add https://raw.githubusercont
 
 ## Build
 
+Use cargo-tiffin from the SDK repository with support for [USB declarations](https://tiffin.akuti.xyz/docs/develop/permissions/).
+Version 0.2.0 ignores the new tables. Check that the signed Security key and Ethereum packages show
+`fido` and `ledger-hid` respectively before distributing them.
+
 ```sh
 cargo tiffin setup                       # once
 cargo tiffin build                       # target/tiffin/*.tfn, signed with your developer key

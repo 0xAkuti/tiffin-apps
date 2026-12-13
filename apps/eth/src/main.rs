@@ -1,8 +1,8 @@
 //! tiffin-eth: the recovery phrase's Ethereum accounts, which wallets use as a Ledger (Tiffin `docs/eth.md`).
 //!
 //! The app answers Ledger's Ethereum app protocol (`tiffin-ledger-eth`) on two transports:
-//! - the Ledger-compatible HID interface (`ledger-hid`), present in firmware built with
-//!   usb-bao1x `ledger-compat`: MetaMask, Rabby, Ambire and `cast --ledger` find it as a Ledger;
+//! - the Ledger-compatible HID interface (`ledger-hid`), selected at boot when installed.
+//!   MetaMask, Rabby, Ambire and `cast --ledger` find it as a Ledger;
 //! - USB router frames (`usb-frames`, app id `io.github.0xakuti.tiffin.eth`): one APDU per frame,
 //!   the response and status word back, for tests and tools on any firmware; and Tiffin's own
 //!   requests (`tiffin_request`: the accounts list for `tiffin eth accounts` and the web app).

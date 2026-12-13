@@ -152,7 +152,7 @@ fn main() -> ! {
                 continue;
             }
             Err(e) => {
-                // no `fido` permission, or another app holds the interface: try again later
+                // The device selects the installed security key when it starts.
                 log::error!("FIDO interface refused ({:?}); retrying in 5 s", e);
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
