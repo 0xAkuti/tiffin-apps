@@ -29,7 +29,7 @@ title = "USB test: keyboard"
 developer = "akuti"
 about = "A test app for the USB interfaces apps declare."
 permissions = []
-ram = "64K"
+ram = "96K"
 
 [[package.metadata.tiffin.usb]]
 hid = "keyboard"

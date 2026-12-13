@@ -24,7 +24,7 @@ title = "USB test"
 developer = "akuti"
 about = "A test app for the USB interfaces apps declare."
 permissions = []
-ram = "96K"
+ram = "112K"
 
 [[package.metadata.tiffin.usb]]
 hid = { report-descriptor = "usb/vendor.bin" }
