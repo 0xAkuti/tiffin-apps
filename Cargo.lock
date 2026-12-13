@@ -1109,6 +1109,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-piv-card"
+version = "0.1.0"
+dependencies = [
+ "hkdf",
+ "p256",
+ "sha2",
+ "tiffin-iso7816",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-ramtest"
 version = "2.1.1"
 dependencies = [
@@ -1191,8 +1202,10 @@ name = "tiffin-vicc"
 version = "0.1.0"
 dependencies = [
  "hkdf",
+ "p256",
  "sha2",
  "tiffin-openpgp-card",
+ "tiffin-piv-card",
  "zeroize",
 ]
 
