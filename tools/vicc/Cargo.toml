@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 tiffin-openpgp-card = { path = "../../libs/tiffin-openpgp-card" }
+tiffin-piv-card = { path = "../../libs/tiffin-piv-card" }
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "ecdsa"] }
 hkdf = "0.12.4"
 sha2 = "0.10.8"
 zeroize.workspace = true

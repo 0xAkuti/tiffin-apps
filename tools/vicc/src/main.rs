@@ -1,5 +1,6 @@
 //! tiffin-vicc: a virtual smart card for vsmartcard's vpcd (the pcscd driver of a virtual
-//! reader), running the Tiffin smart card applets on the computer. Real GnuPG and OpenSC talk to
+//! reader), running the Tiffin smart card applets (OpenPGP card and PIV) on the computer. Real
+//! GnuPG and OpenSC talk to
 //! the very code the apps run on the Dabao, with no device: `tools/cardtest` uses it.
 //!
 //! Like the Dabao's reader it routes each `SELECT` by AID to the applet whose AID starts with
@@ -18,6 +19,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+use p256::ecdsa::signature::hazmat::PrehashSigner;
 use tiffin_openpgp_card::{Card, Platform, Use};
 use zeroize::Zeroizing;
 
@@ -58,6 +60,36 @@ impl Platform for Mem {
     }
 }
 
+/// The PIV card's platform: the OpenPGP one's records and seeds, and P-256 keys made from seeds
+/// as the key service would.
+#[derive(Default)]
+struct PivMem(Mem);
+
+impl PivMem {
+    fn key(&mut self, label: &str) -> Option<p256::ecdsa::SigningKey> {
+        p256::ecdsa::SigningKey::from_slice(&self.0.seed(&format!("p256.{}", label))?[..]).ok()
+    }
+}
+
+impl tiffin_piv_card::Platform for PivMem {
+    fn p256_public(&mut self, label: &str) -> Option<[u8; 64]> {
+        self.key(label)?.verifying_key().to_encoded_point(false).as_bytes()[1..].try_into().ok()
+    }
+    fn p256_sign(&mut self, label: &str, digest: &[u8; 32]) -> Option<[u8; 64]> {
+        let s: p256::ecdsa::Signature = self.key(label)?.sign_prehash(digest).ok()?;
+        Some(s.to_bytes().into())
+    }
+    fn seed(&mut self, label: &str) -> Option<Zeroizing<[u8; 32]>> { self.0.seed(label) }
+    fn random(&mut self) -> Option<[u8; 32]> { self.0.random() }
+    fn read(&mut self, id: u16) -> Option<Vec<u8>> { self.0.read(id) }
+    fn write(&mut self, id: u16, data: &[u8]) -> bool { self.0.write(id, data) }
+    fn delete(&mut self, id: u16) { self.0.delete(id) }
+    fn touch(&mut self, what: tiffin_piv_card::Use) -> bool {
+        eprintln!("vicc: touch for {:?} (PIV)", what);
+        true
+    }
+}
+
 trait Applet {
     fn aid(&self) -> &[u8];
     fn apdu(&mut self, apdu: &[u8]) -> Vec<u8>;
@@ -67,6 +99,13 @@ struct OpenPgp(Card<Mem>);
 
 impl Applet for OpenPgp {
     fn aid(&self) -> &[u8] { &tiffin_openpgp_card::AID_PREFIX }
+    fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> { self.0.apdu(apdu) }
+}
+
+struct Piv(tiffin_piv_card::Card<PivMem>);
+
+impl Applet for Piv {
+    fn aid(&self) -> &[u8] { &tiffin_piv_card::AID }
     fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> { self.0.apdu(apdu) }
 }
 
@@ -128,7 +167,7 @@ fn serve(s: &mut TcpStream, reader: &mut Reader) -> std::io::Result<()> {
 
 fn main() {
     let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:35963".into());
-    let mut reader = Reader { applets: vec![Box::new(OpenPgp(Card::new(Mem::default())))], selected: None };
+    let mut reader = Reader { applets: vec![Box::new(OpenPgp(Card::new(Mem::default()))), Box::new(Piv(tiffin_piv_card::Card::new(PivMem::default())))], selected: None };
     loop {
         match TcpStream::connect(&addr) {
             Ok(mut s) => {
