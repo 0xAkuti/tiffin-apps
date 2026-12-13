@@ -1,7 +1,8 @@
 //! tiffin-eth: the recovery phrase's Ethereum accounts, which wallets use as a Ledger (Tiffin `docs/eth.md`).
 //!
 //! The app answers Ledger's Ethereum app protocol (`tiffin-ledger-eth`) on two transports:
-//! - the Ledger-compatible HID interface (`ledger-hid`), selected at boot when installed.
+//! - the Ledger channel (the app's USB declaration `ledger = true`): with it installed the
+//!   Dabao starts with Ledger's USB IDs and the router interface also carries Ledger's framing.
 //!   MetaMask, Rabby, Ambire and `cast --ledger` find it as a Ledger;
 //! - USB router frames (`usb-frames`, app id `io.github.0xakuti.tiffin.eth`): one APDU per frame,
 //!   the response and status word back, for tests and tools on any firmware; and Tiffin's own
@@ -58,15 +59,23 @@ impl Device for DeviceSide<'_> {
     }
 }
 
-/// The Ledger-compatible HID interface: reports in, APDUs out, replies on the request's channel.
+/// The Ledger channel: the app's first USB declaration (Cargo.toml).
+const LEDGER: usize = 0;
+
+/// The Ledger channel: reports in, APDUs out, replies on the request's channel.
 fn ledger_loop(app: &'static App) {
     let (mut eth, mut frames) = (EthApp::new(), hid::Reassembler::new());
     loop {
-        let r = match app.ledger_recv(u32::MAX) {
-            Ok(r) => r,
+        let r = match app.usb_recv(LEDGER, u32::MAX) {
+            Ok(r) => {
+                let mut report = [0u8; 64];
+                let n = r.data().len().min(64);
+                report[..n].copy_from_slice(&r.data()[..n]);
+                report
+            }
             Err(HidError::Denied) => {
-                // firmware without the interface, another app holds it, or this app is being
-                // stopped (the router hands back the waiting receive first): frames only. The
+                // the Ledger channel is off (another stored app declares it too, or this app
+                // runs from RAM), or this app is being stopped (the router hands back the waiting receive first): frames only. The
                 // thread idles, silently, rather than ending: nothing is in flight (a log
                 // record, a thread exit) while the app manager ends the process.
                 loop {
@@ -81,7 +90,7 @@ fn ledger_loop(app: &'static App) {
         };
         if let Some((channel, apdu)) = frames.push(&r) {
             for rep in hid::reports(channel, &eth.handle(&apdu, &mut DeviceSide(app))) {
-                if let Err(e) = app.ledger_send(&rep) {
+                if let Err(e) = app.usb_send(LEDGER, &rep) {
                     log::info!("reply not sent: {:?}", e);
                     break;
                 }

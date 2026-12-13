@@ -107,7 +107,7 @@ impl ctap2::User for DeviceUser<'_> {
                 return ctap2::Up::Timeout;
             }
             // fails while USB is down (PROG held): nothing to tell the host then
-            self.app.fido_send(&hid::keepalive(self.cid, hid::STATUS_UPNEEDED)).ok();
+            send(self.app, &hid::keepalive(self.cid, hid::STATUS_UPNEEDED)).ok();
             match self.app.wait_for_press(KEEPALIVE_MS) {
                 Ok(()) => return ctap2::Up::Yes,
                 Err(HidError::Timeout) => {}
@@ -118,7 +118,7 @@ impl ctap2::User for DeviceUser<'_> {
                     return ctap2::Up::Denied;
                 }
             }
-            while let Ok(r) = self.app.fido_recv(0) {
+            while let Ok(r) = recv(self.app, 0) {
                 if hid::is_cancel(&r, self.cid) {
                     return ctap2::Up::Cancelled;
                 }
@@ -128,9 +128,23 @@ impl ctap2::User for DeviceUser<'_> {
     }
 }
 
+/// The security key's interface: the app's first USB declaration (Cargo.toml).
+const KEY: usize = 0;
+
+/// The next CTAPHID report from the computer.
+fn recv(app: &App, timeout_ms: u32) -> Result<hid::Report, HidError> {
+    let r = app.usb_recv(KEY, timeout_ms)?;
+    let mut report = [0u8; 64];
+    let n = r.data().len().min(64);
+    report[..n].copy_from_slice(&r.data()[..n]);
+    Ok(report)
+}
+
+fn send(app: &App, r: &hid::Report) -> Result<(), HidError> { app.usb_send(KEY, r) }
+
 fn send_all(app: &App, reports: &[hid::Report]) {
     for r in reports {
-        if let Err(e) = app.fido_send(r) {
+        if let Err(e) = send(app, r) {
             // usually USB went away (a PROG press): the host asks again
             log::info!("reply not sent: {:?}", e);
             break;
@@ -145,7 +159,7 @@ fn main() -> ! {
     let mut auth = ctap2::Authenticator::new();
     loop {
         let timeout = if h.receiving() { MSG_TIMEOUT_MS } else { u32::MAX };
-        let r = match app.fido_recv(timeout) {
+        let r = match recv(&app, timeout) {
             Ok(r) => r,
             Err(HidError::Timeout) => {
                 send_all(&app, &h.timeout());

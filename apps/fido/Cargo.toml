@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-fido"
-version = "2.4.1"
+version = "2.5.0"
 description = "A FIDO2 security key with passkeys: sign in to websites with keys that never leave the device"
 edition.workspace = true
 license.workspace = true
@@ -26,5 +26,6 @@ ram = "112K"
 # the computer side: browsers use security keys directly (Tiffin docs/app-commands.md)
 adapter = "browser"
 
+# its FIDO HID interface, which browsers talk to directly
 [[package.metadata.tiffin.usb]]
-type = "fido-hid"
+hid = "security-key"
