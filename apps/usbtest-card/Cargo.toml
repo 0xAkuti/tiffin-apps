@@ -1,0 +1,35 @@
+# tiffin-usbtest with only its card (the bench firmware has one endpoint for apps)
+[package]
+name = "tiffin-usbtest-card"
+version = "1.0.0"
+description = "Test app: tiffin-usbtest's card alone"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[[bin]]
+name = "tiffin-usbtest-card"
+path = "../usbtest/src/main.rs"
+
+[features]
+default = ["card"]
+vendor = []
+keyboard = []
+card = []
+
+[dependencies]
+tiffin-app.workspace = true
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.usbtest.card"
+title = "USB test: smart card"
+developer = "akuti"
+about = "A test app for the USB interfaces apps declare."
+permissions = []
+ram = "64K"
+
+[[package.metadata.tiffin.usb]]
+smart-card = { aid = "F054696666696E54" }

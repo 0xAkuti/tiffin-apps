@@ -1127,6 +1127,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-usbtest"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+]
+
+[[package]]
+name = "tiffin-usbtest-card"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+]
+
+[[package]]
+name = "tiffin-usbtest-keyboard"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+]
+
+[[package]]
+name = "tiffin-usbtest-vendor"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+]
+
+[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

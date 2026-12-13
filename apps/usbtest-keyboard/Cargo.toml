@@ -1,0 +1,35 @@
+# tiffin-usbtest with only its keyboard (the bench firmware has one endpoint for apps)
+[package]
+name = "tiffin-usbtest-keyboard"
+version = "1.0.0"
+description = "Test app: tiffin-usbtest's keyboard alone"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[[bin]]
+name = "tiffin-usbtest-keyboard"
+path = "../usbtest/src/main.rs"
+
+[features]
+default = ["keyboard"]
+vendor = []
+keyboard = []
+card = []
+
+[dependencies]
+tiffin-app.workspace = true
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.usbtest.keyboard"
+title = "USB test: keyboard"
+developer = "akuti"
+about = "A test app for the USB interfaces apps declare."
+permissions = []
+ram = "64K"
+
+[[package.metadata.tiffin.usb]]
+hid = "keyboard"
