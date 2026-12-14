@@ -15,6 +15,11 @@ repository is also the example of how an app repository is laid out.
 | [passwords](apps/passwords) | `io.github.0xakuti.tiffin.passwords` | logins kept on the device; passwords made by its TRNG, each shown after a touch | the web app, `tiffin pass ...` (declared commands) |
 | [dice](apps/dice) | `io.github.0xakuti.tiffin.dice` | dice from the TRNG, each roll signed so nobody can fake one | the web app, `tiffin dice roll` |
 | [blackjack](apps/blackjack) | `io.github.0xakuti.tiffin.blackjack` | blackjack from a deck the device signs before dealing and shows after; chips kept on the device | the web app |
+| [openpgp](apps/openpgp) | `io.github.0xakuti.tiffin.openpgp` | an OpenPGP card: Ed25519 and Curve25519 keys made on the device, each use after a touch | GnuPG, `ssh` through `gpg-agent` |
+| [piv](apps/piv) | `io.github.0xakuti.tiffin.piv` | a PIV smart card: three P-256 keys with the card's own certificates | OpenSC, `ssh`, logins |
+| [typer](apps/typer) | `io.github.0xakuti.tiffin.typer` | a keyboard that types text or a new random password after a touch (US layout) | `tiffin typer ...` (declared commands) |
+| [mouse](apps/mouse) | `io.github.0xakuti.tiffin.mouse` | a mouse that draws shapes after a touch and keeps the computer awake | `tiffin mouse ...` (declared commands) |
+| [media](apps/media) | `io.github.0xakuti.tiffin.media` | media keys: play, skip, volume | `tiffin media ...` (declared commands) |
 | [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `tiffin hello ...` (declared commands) |
 | [ramtest](apps/ramtest) | `io.github.0xakuti.tiffin.ramtest` | a test app that takes and gives back RAM (not released: build it yourself) | `tiffin dev send` |
 

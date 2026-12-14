@@ -131,6 +131,66 @@
       "package": "tiffin-blackjack",
       "source": "github:0xAkuti/tiffin-apps",
       "title": "Blackjack"
+    },
+    {
+      "app_id": "io.github.0xakuti.tiffin.openpgp",
+      "description": "An OpenPGP card for GnuPG: Ed25519 and Curve25519 keys made on the device, each use after a touch",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "developer_name": "akuti",
+      "developer_url": "https://github.com/0xAkuti",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "openpgp",
+      "package": "tiffin-openpgp",
+      "source": "github:0xAkuti/tiffin-apps",
+      "title": "OpenPGP card"
+    },
+    {
+      "app_id": "io.github.0xakuti.tiffin.piv",
+      "description": "A PIV smart card: P-256 keys and certificates ready for ssh, browsers and logins through OpenSC, each use after a touch",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "developer_name": "akuti",
+      "developer_url": "https://github.com/0xAkuti",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "piv",
+      "package": "tiffin-piv",
+      "source": "github:0xAkuti/tiffin-apps",
+      "title": "PIV card"
+    },
+    {
+      "app_id": "io.github.0xakuti.tiffin.typer",
+      "description": "A keyboard: types text or a fresh random password into the computer after a touch",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "developer_name": "akuti",
+      "developer_url": "https://github.com/0xAkuti",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "typer",
+      "package": "tiffin-typer",
+      "source": "github:0xAkuti/tiffin-apps",
+      "title": "Typer"
+    },
+    {
+      "app_id": "io.github.0xakuti.tiffin.mouse",
+      "description": "A mouse: draws shapes after a touch, and keeps the computer awake",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "developer_name": "akuti",
+      "developer_url": "https://github.com/0xAkuti",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "mouse",
+      "package": "tiffin-mouse",
+      "source": "github:0xAkuti/tiffin-apps",
+      "title": "Mouse"
+    },
+    {
+      "app_id": "io.github.0xakuti.tiffin.media",
+      "description": "Media keys: play, pause, skip and volume on the computer",
+      "developer": "f8d612f1838b9601c897fec67c5026cb0125b335a95df0512493e626b079474c",
+      "developer_name": "akuti",
+      "developer_url": "https://github.com/0xAkuti",
+      "homepage": "https://github.com/0xAkuti/tiffin-apps",
+      "name": "media",
+      "package": "tiffin-media",
+      "source": "github:0xAkuti/tiffin-apps",
+      "title": "Media keys"
     }
   ],
   "format": 1,
