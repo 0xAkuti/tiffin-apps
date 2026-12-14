@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-passwords"
-version = "1.1.0"
+version = "1.2.0"
 description = "Passwords kept on the device, made by its random number generator; each one shown after a touch"
 edition.workspace = true
 license.workspace = true

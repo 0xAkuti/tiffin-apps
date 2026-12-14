@@ -6,11 +6,35 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
 <title>Passwords</title>
 <style>
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .bar .group-title { margin: 0 4px; }
-  .bar input { max-width: 320px; }
+  .bar #search { flex: 1; width: auto; min-width: 0; }
+  .login + .login { border-top: 1px solid var(--line); }
+  .login .row { padding: 4px 12px; }
+  .details {
+    display: flex; align-items: center; gap: 12px; text-align: left; min-width: 0;
+    flex: 1; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 10px 0;
+  }
+  .details::after {
+    content: ""; width: 7px; height: 7px; flex: none; border: solid var(--ink-3);
+    border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  .details[aria-expanded=true]::after { transform: rotate(225deg); }
+  .details .row-text { overflow-wrap: anywhere; }
+  .details[aria-expanded=false] .sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .more { padding: 0 12px 12px; }
+  .more .actions, .confirm { display: flex; flex-wrap: wrap; gap: 8px; }
+  .more .actions { justify-content: flex-start; }
+  .more .danger { margin-left: auto; }
+  .more code { display: block; padding: 12px; margin-bottom: 10px; white-space: pre-wrap; }
+  .confirm span { flex: 1 1 14rem; overflow-wrap: anywhere; }
+  @media (max-width: 420px) {
+    .sheet .seg button { padding-inline: 8px; }
+    .more .actions .btn { flex: 1 1 auto; }
+  }
   .initial { font-weight: 650; background: var(--brand-soft); color: var(--brand); }
   .secret { font-size: 0.9rem; overflow-wrap: anywhere; user-select: all; }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 20px; text-align: center; color: var(--ink-3); }
@@ -39,12 +63,12 @@
 </style>
 </head>
 <body>
-<div class="bar">
+<div class="bar tf-toolbar">
   <h2 class="group-title" id="title">Logins</h2>
   <input type="search" id="search" placeholder="Search" aria-label="Search logins" hidden>
   <button class="btn primary" id="new"></button>
 </div>
-<div id="sheet" class="sheet card" hidden></div>
+<div id="sheet" class="sheet card tf-list" hidden></div>
 <div id="error" class="callout danger" hidden></div>
 <div id="list"><div class="sk"></div></div>
 <p class="faint small hint">Logins are kept on the Dabao and never on this computer. Hold PB1 for 2 seconds to show passwords without a touch for 5 minutes.</p>
@@ -140,6 +164,7 @@
   let busy = "";
   /** a shown password, by login name, until it hides again */
   let shown = null;
+  let expanded = null;
   let hideTimer;
   /** the login asked about before it is removed */
   let removing = null;
@@ -170,35 +195,53 @@
     }
   }
 
+  function select(name) {
+    clearTimeout(hideTimer);
+    shown = removing = null;
+    expanded = name;
+    draw();
+  }
+
   function row(l) {
-    const open = shown?.name === l.name;
+    const open = expanded === l.name;
+    const visible = shown?.name === l.name;
     const n = esc(l.name);
+    const disabled = busy ? "disabled" : "";
     if (removing === l.name)
-      return `<div class="row">
-        <span class="row-ico initial" aria-hidden="true">${esc(l.name.slice(0, 1).toUpperCase())}</span>
-        <span class="row-text"><span>Remove ${n}?</span><span class="sub">Its password is deleted from the Dabao.</span></span>
-        <span class="row-end confirm">
-          <button class="btn sm" data-act="keep">Cancel</button>
-          <button class="btn sm danger solid" data-act="remove" data-name="${n}">Remove</button>
-        </span></div>`;
-    return `<div class="row">
-      <span class="row-ico initial" aria-hidden="true">${esc(l.name.slice(0, 1).toUpperCase())}</span>
-      <span class="row-text"><span>${n}</span>${
-        open ? `<code class="secret">${esc(shown.password)}</code>` : l.user ? `<span class="sub">${esc(l.user)}</span>` : ""
-      }</span>
-      <span class="row-end">
-        ${busy === l.name ? '<span class="spinner" aria-label="Waiting for the Dabao"></span>' : ""}
-        <button class="btn sm icon" data-act="show" data-name="${n}" ${busy ? "disabled" : ""} aria-label="${open ? "Hide" : "Show"} ${n} password">${icon(open ? "eye-off" : "eye", 15)}</button>
-        <button class="btn sm icon" data-act="copy" data-name="${n}" ${busy ? "disabled" : ""} aria-label="Copy ${n} password">${icon("copy", 15)}</button>
-        ${l.user ? `<button class="btn sm icon" data-act="user" data-name="${n}" aria-label="Copy ${n} username">${icon("user", 15)}</button>` : ""}
-        <button class="btn sm icon" data-act="ask-remove" data-name="${n}" ${busy ? "disabled" : ""} aria-label="Remove ${n}">${icon("trash", 15)}</button>
-      </span></div>`;
+      return `<div class="login"><div class="row confirm">
+        <span>Remove <strong>${n}</strong>? Its password will be deleted from the Dabao.</span>
+        <button class="btn sm" data-act="keep" data-name="${n}" ${disabled}>Cancel</button>
+        <button class="btn sm danger solid" data-act="remove" data-name="${n}" ${disabled}>Remove</button>
+      </div></div>`;
+    return `<div class="login">
+      <div class="row">
+        <button class="details" data-act="expand" data-name="${n}" aria-expanded="${open}" aria-label="Details for ${n}" ${disabled}>
+          <span class="row-ico initial" aria-hidden="true">${esc(Array.from(l.name)[0].toUpperCase())}</span>
+          <span class="row-text"><span>${n}</span>${l.user ? `<span class="sub">${esc(l.user)}</span>` : ""}</span>
+        </button>
+        <button class="btn icon" data-act="copy" data-name="${n}" ${disabled} aria-label="Copy ${n} password" title="Copy password">
+          ${busy === l.name ? '<span class="spinner" aria-label="Waiting for the Dabao"></span>' : icon("copy", 17)}
+        </button>
+      </div>
+      ${open ? `<div class="more">
+        ${visible ? `<code class="secret tf-value">${esc(shown.password)}</code>` : ""}
+        <div class="actions tf-actions">
+          <button class="btn sm" data-act="show" data-name="${n}" ${disabled} aria-label="${visible ? "Hide" : "Show"} ${n} password">
+            ${icon(visible ? "eye-off" : "eye", 15)} ${visible ? "Hide" : "Show"} password
+          </button>
+          ${l.user ? `<button class="btn sm" data-act="user" data-name="${n}" ${disabled} aria-label="Copy ${n} username">Copy username</button>` : ""}
+          <button class="btn sm danger quiet" data-act="ask-remove" data-name="${n}" ${disabled} aria-label="Remove ${n}">Remove</button>
+        </div>
+      </div>` : ""}
+    </div>`;
   }
 
   function draw() {
     $("new").innerHTML = `${icon("plus", 16)} New login`;
-    $("search").hidden = logins.length <= 4;
-    $("title").hidden = logins.length > 4;
+    $("new").disabled = !!busy;
+    $("search").disabled = !!busy;
+    $("search").hidden = !logins.length;
+    $("title").hidden = !!logins.length;
     if (!loaded) return;
     if (!logins.length) {
       $("list").innerHTML = `<div class="empty card">${icon("password", 28)}<h2>No logins yet</h2><p class="muted">Your Dabao makes strong passwords and keeps them.</p></div>`;
@@ -206,9 +249,14 @@
     }
     const q = query.trim().toLowerCase();
     const visible = q ? logins.filter((l) => (l.name + " " + l.user).toLowerCase().includes(q)) : logins;
-    $("list").innerHTML = `<div class="group">${
+    const active = document.activeElement?.dataset;
+    $("list").innerHTML = `<div class="group tf-list">${
       visible.length ? visible.map(row).join("") : '<div class="row"><span class="row-text muted">No matches</span></div>'
     }</div>`;
+    if (active?.act && active.name) {
+      const buttons = Array.from($("list").querySelectorAll("button")).filter(b => b.dataset.name === active.name);
+      (buttons.find(b => b.dataset.act === active.act) || buttons[0])?.focus({ preventScroll: true });
+    }
   }
 
   const byName = (name) => logins.find((l) => l.name === name);
@@ -247,18 +295,21 @@
     try {
       await tiffin.copy(p);
     } catch {
-      reveal(l.name, p);
+      flash("Could not copy. Open the login and choose Show password to copy it manually.");
     }
   }
 
   async function remove(l) {
-    removing = null;
+    busy = l.name;
+    draw();
     try {
       await pw.remove(l.name);
-      if (shown?.name === l.name) shown = null;
+      removing = expanded = null;
       await load();
     } catch (e) {
       flash(e.message);
+    } finally {
+      busy = "";
       draw();
     }
   }
@@ -268,15 +319,16 @@
     if (!b) return;
     const l = byName(b.dataset.name);
     switch (b.dataset.act) {
+      case "expand": return select(expanded === l.name ? null : l.name);
       case "show": return l && show(l);
       case "copy": return l && copyPassword(l);
       case "user": return l && tiffin.copy(l.user).catch((err) => flash(err.message));
-      case "ask-remove": return l && ((removing = l.name), draw());
+      case "ask-remove": return l && ((shown = null), (removing = l.name), draw());
       case "keep": return (removing = null), draw();
       case "remove": return l && remove(l);
     }
   });
-  $("search").addEventListener("input", (e) => ((query = e.target.value), draw()));
+  $("search").addEventListener("input", (e) => ((query = e.target.value), select(null)));
 
   // --- new login ---
 
@@ -293,13 +345,15 @@
 
   function drawSheet() {
     const s = $("sheet");
+    $("list").hidden = !!form;
+    $("new").parentElement.hidden = !!form;
     s.hidden = !form;
     if (!form) return (s.innerHTML = "");
     if (form.made) {
       s.innerHTML = `<h2>Login saved</h2>
         <p class="muted" style="margin:0">Use this password when the site asks for a new one.</p>
         <div class="made"><code>${esc(form.made)}</code><button class="btn sm icon" data-act="copy-made" aria-label="Copy password">${icon("copy", 15)}</button></div>
-        <div class="actions"><button class="btn primary" data-act="done">Done</button></div>`;
+        <div class="actions tf-actions"><button class="btn primary" data-act="done">Done</button></div>`;
       return;
     }
     s.innerHTML = `<h2>New login</h2>
@@ -310,7 +364,7 @@
       </div>
       <div id="how"></div>
       <p class="small err" id="ferr" hidden></p>
-      <div class="actions"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="save">Save</button></div>`;
+      <div class="actions tf-actions"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="save">Save</button></div>`;
     s.querySelector("[name=name]").value = form.name;
     s.querySelector("[name=user]").value = form.user;
     drawHow();
@@ -377,6 +431,8 @@
   }
 
   $("new").onclick = () => {
+    query = $("search").value = "";
+    select(null);
     form = { name: "", user: "", own: false, password: "", length: 20, digits: true, symbols: true, made: "", saving: false };
     drawSheet();
   };
@@ -390,7 +446,7 @@
   });
   $("sheet").addEventListener("click", (e) => {
     const b = e.target.closest("button");
-    if (!b || !form) return;
+    if (!b || !form || form.saving) return;
     if (b.dataset.own) return (form.own = b.dataset.own === "1"), drawHow();
     if (b.dataset.act === "cancel" || b.dataset.act === "done") return (form = null), drawSheet();
     if (b.dataset.act === "save") return save();
