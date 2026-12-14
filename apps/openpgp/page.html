@@ -26,6 +26,7 @@
   .steps code { user-select: all; }
   .sk { height: 160px; border-radius: var(--r-lg); background: var(--surface-2); }
   .hint { margin: 4px 4px 0; }
+  .sheet:not([hidden]) ~ #main .actions, .sheet:not([hidden]) ~ #main .row-end { display: none; }
 </style>
 </head>
 <body>
@@ -418,7 +419,7 @@
   const SHEETS = {
     make: () => ({
       title: "Make keys",
-      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "email", st.email)}</div>
+      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "text", st.email, 'inputmode="email"')}</div>
              <div class="two">${field("admin", "Admin PIN")}${field("pin", "PIN")}</div>${SIGN_HINT}`,
       go: "Make keys",
       run: async (v) => saved(await P.makeKeys(send, { ...v, now: now() })),
@@ -431,7 +432,7 @@
     }),
     export: () => ({
       title: "Public key",
-      body: `<div class="two">${field("name", "Name", "text", st.name)}${field("email", "Email", "email", st.email)}</div>
+      body: `<div class="two">${field("name", "Name", "text", st.name)}${field("email", "Email", "text", st.email, 'inputmode="email"')}</div>
              ${field("pin", "PIN")}${SIGN_HINT}`,
       go: "Make public key",
       run: async (v) => saved(await P.exportKey(send, { ...v, now: now() })),
@@ -456,7 +457,7 @@
     }),
     holder: () => ({
       title: "Name",
-      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "email", st.email)}</div>${field("admin", "Admin PIN")}`,
+      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "text", st.email, 'inputmode="email"')}</div>${field("admin", "Admin PIN")}`,
       go: "Save",
       run: async (v) => (await P.setHolder(send, v.admin, v.name, v.email), done("Saved")),
     }),
