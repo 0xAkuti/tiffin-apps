@@ -13,6 +13,12 @@
 //! The card answers the ATR request and every APDU.
 //!
 //! `tiffin-vicc [HOST:PORT]` (default 127.0.0.1:35963).
+//!
+//! `tiffin-vicc --stdio`: the same messages on stdin and stdout, as an app's page sends them
+//! through Tiffin's own channel (the cards' frames sessions), for tests of the pages.
+//!
+//! `TIFFIN_VICC_RECORDS=FILE` keeps the records in FILE.openpgp and FILE.piv between runs, so a
+//! card set up through `--stdio` is the one GnuPG sees next.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -20,7 +26,7 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use p256::ecdsa::signature::hazmat::PrehashSigner;
-use tiffin_openpgp_card::{Card, Platform, Use};
+use tiffin_openpgp_card::{Card, Channel, Platform, Use};
 use zeroize::Zeroizing;
 
 /// The Dabao reader's ATR.
@@ -30,6 +36,29 @@ const ATR: [u8; 11] = [0x3B, 0x86, 0x80, 0x01, b'T', b'i', b'f', b'f', b'i', b'n
 struct Mem {
     records: BTreeMap<u16, Vec<u8>>,
     counter: u64,
+    /// where the records are kept between runs
+    file: Option<String>,
+}
+
+impl Mem {
+    fn kept(name: &str) -> Mem {
+        let file = std::env::var("TIFFIN_VICC_RECORDS").ok().map(|f| format!("{}.{}", f, name));
+        let mut records = BTreeMap::new();
+        for line in file.as_deref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().lines() {
+            if let Some((id, data)) = line.split_once(' ') {
+                let bytes = (0..data.len() / 2).filter_map(|i| u8::from_str_radix(&data[2 * i..2 * i + 2], 16).ok()).collect();
+                records.insert(id.parse().unwrap_or(0), bytes);
+            }
+        }
+        Mem { records, counter: 0, file }
+    }
+
+    fn keep(&self) {
+        if let Some(f) = &self.file {
+            let text: String = self.records.iter().map(|(id, d)| format!("{} {}\n", id, d.iter().map(|b| format!("{:02x}", b)).collect::<String>())).collect();
+            std::fs::write(f, text).ok();
+        }
+    }
 }
 
 impl Platform for Mem {
@@ -51,9 +80,13 @@ impl Platform for Mem {
             return false;
         }
         self.records.insert(id, data.to_vec());
+        self.keep();
         true
     }
-    fn delete(&mut self, id: u16) { self.records.remove(&id); }
+    fn delete(&mut self, id: u16) {
+        self.records.remove(&id);
+        self.keep();
+    }
     fn touch(&mut self, what: Use) -> bool {
         eprintln!("vicc: touch for {:?}", what);
         true
@@ -93,6 +126,8 @@ impl tiffin_piv_card::Platform for PivMem {
 trait Applet {
     fn aid(&self) -> &[u8];
     fn apdu(&mut self, apdu: &[u8]) -> Vec<u8>;
+    /// The same through the app's own channel (its page).
+    fn frame(&mut self, apdu: &[u8]) -> Vec<u8>;
 }
 
 struct OpenPgp(Card<Mem>);
@@ -100,6 +135,7 @@ struct OpenPgp(Card<Mem>);
 impl Applet for OpenPgp {
     fn aid(&self) -> &[u8] { &tiffin_openpgp_card::AID_PREFIX }
     fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> { self.0.apdu(apdu) }
+    fn frame(&mut self, apdu: &[u8]) -> Vec<u8> { self.0.apdu_on(Channel::Frames, apdu) }
 }
 
 struct Piv(tiffin_piv_card::Card<PivMem>);
@@ -107,11 +143,14 @@ struct Piv(tiffin_piv_card::Card<PivMem>);
 impl Applet for Piv {
     fn aid(&self) -> &[u8] { &tiffin_piv_card::AID }
     fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> { self.0.apdu(apdu) }
+    fn frame(&mut self, apdu: &[u8]) -> Vec<u8> { self.0.apdu_on(tiffin_piv_card::Channel::Frames, apdu) }
 }
 
 struct Reader {
     applets: Vec<Box<dyn Applet>>,
     selected: Option<usize>,
+    /// commands come from an app's page (`--stdio`), not the reader
+    frames: bool,
 }
 
 impl Reader {
@@ -130,6 +169,7 @@ impl Reader {
             }
         }
         match self.selected {
+            Some(i) if self.frames => self.applets[i].frame(apdu),
             Some(i) => self.applets[i].apdu(apdu),
             None => vec![0x69, 0x85],
         }
@@ -166,8 +206,25 @@ fn serve(s: &mut TcpStream, reader: &mut Reader) -> std::io::Result<()> {
 }
 
 fn main() {
-    let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:35963".into());
-    let mut reader = Reader { applets: vec![Box::new(OpenPgp(Card::new(Mem::default()))), Box::new(Piv(tiffin_piv_card::Card::new(PivMem::default())))], selected: None };
+    let arg = std::env::args().nth(1);
+    let applets: Vec<Box<dyn Applet>> =
+        vec![Box::new(OpenPgp(Card::new(Mem::kept("openpgp")))), Box::new(Piv(tiffin_piv_card::Card::new(PivMem(Mem::kept("piv")))))];
+    if arg.as_deref() == Some("--stdio") {
+        let mut reader = Reader { applets, selected: None, frames: true };
+        let (mut input, mut output) = (std::io::stdin().lock(), std::io::stdout().lock());
+        loop {
+            let mut len = [0u8; 2];
+            if input.read_exact(&mut len).is_err() {
+                return;
+            }
+            let mut m = vec![0u8; u16::from_be_bytes(len) as usize];
+            input.read_exact(&mut m).expect("a whole message");
+            let r = reader.apdu(&m);
+            output.write_all(&(r.len() as u16).to_be_bytes()).and_then(|()| output.write_all(&r)).and_then(|()| output.flush()).expect("stdout");
+        }
+    }
+    let addr = arg.unwrap_or_else(|| "127.0.0.1:35963".into());
+    let mut reader = Reader { applets, selected: None, frames: false };
     loop {
         match TcpStream::connect(&addr) {
             Ok(mut s) => {
