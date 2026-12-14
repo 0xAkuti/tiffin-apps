@@ -288,6 +288,25 @@ fn add(r: &Node, i: u64) -> Node {
     out
 }
 
+/// The memory a key's and its signatures' work needs (46 KB), made once: [`SecretKey::generate`] and
+/// [`SecretKey::sign`] take it, so the heap stays as it is while they work. Cleared after each use.
+pub struct Scratch {
+    /// The chain values of a group of one-time keys.
+    chains: Zeroizing<Vec<Node>>,
+    /// The leaves of a FORS tree.
+    nodes: Zeroizing<Vec<Node>>,
+}
+
+impl Scratch {
+    pub fn new() -> Self {
+        Scratch { chains: Zeroizing::new(vec![[0; N]; GROUP * V]), nodes: Zeroizing::new(vec![[0; N]; 1 << A]) }
+    }
+}
+
+impl Default for Scratch {
+    fn default() -> Self { Self::new() }
+}
+
 /// Node `i` at height `z` of the top tree.
 fn top(z: u32, i: u32) -> Adrs { Adrs::new(2, 0, TREE, 0).at(z, i) }
 
@@ -325,12 +344,12 @@ impl SecretKey {
     }
 
     /// Makes the key of `seed` ([`KEYGEN_WORK`]).
-    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Self> {
+    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, scratch: &mut Scratch, progress: Progress) -> Option<Self> {
         let mut key = Self::expand(seed);
         let mut part = [[0u8; N]; 1 << KEPT_HEIGHT];
         for j in 0..KEPT_NODES {
             let first = (j << KEPT_HEIGHT) as u32;
-            key.wots_leaves(k, 2, 0, first, &mut part, None, progress)?;
+            key.wots_leaves(k, &mut scratch.chains, 2, 0, first, &mut part, None, progress)?;
             key.kept[j] = key.merkle(k, &mut part, |z, i| top(z, (first >> z) + i), None, &mut []);
         }
         key.root = key.top_root(k);
@@ -381,6 +400,7 @@ impl SecretKey {
     fn wots_leaves(
         &self,
         k: &mut dyn Keccak,
+        chains: &mut [Node],
         layer: usize,
         tree: u64,
         first: u32,
@@ -390,14 +410,14 @@ impl SecretKey {
     ) -> Option<()> {
         let g = out.len();
         let (p, seed) = (&self.p, &self.seed[..]);
-        let mut v: Zeroizing<Vec<Node>> = Zeroizing::new(vec![[0; N]; g * V]);
+        let v = &mut chains[..g * V];
         batch(
             k,
             g,
             N + 22 + SEED_LEN,
             SHAKE,
             V * N,
-            &mut v[..],
+            v,
             |_, i, b| put(b, &[p, &Adrs::new(layer, tree, WOTS_PRF, first + i as u32).bytes(), seed]),
             |v, i, at, bytes| v.as_flattened_mut()[i * V * N + at..][..bytes.len()].copy_from_slice(bytes),
         );
@@ -412,7 +432,7 @@ impl SecretKey {
                 }
             }
         };
-        capture(&v, 0);
+        capture(v, 0);
         for j in 0..W - 1 {
             batch(
                 k,
@@ -420,21 +440,23 @@ impl SecretKey {
                 N + 22 + N,
                 KECCAK,
                 N,
-                &mut v[..],
+                v,
                 |v, i, b| {
                     let a = Adrs::new(layer, tree, CHAIN, first + (i / V) as u32).at((i % V) as u32, j);
                     put(b, &[p, &a.bytes(), &v[i]])
                 },
                 |v, i, _, h| v[i].copy_from_slice(h),
             );
-            capture(&v, j + 1);
+            capture(v, j + 1);
             if !progress((g * V) as u32) {
+                v.as_flattened_mut().zeroize();
                 return None;
             }
         }
         for (l, o) in out.iter_mut().enumerate() {
             *o = th(p, Adrs::new(layer, tree, WOTS_PK, first + l as u32), v[l * V..][..V].as_flattened());
         }
+        v.as_flattened_mut().zeroize();
         progress(g as u32 * 13).then_some(())
     }
 
@@ -503,9 +525,11 @@ impl SecretKey {
             *root = self.merkle(k, nodes, |z, i| at.at(z, ((c as u32) << (A as u32 - z)) + i), Some(s), &mut path);
             out[N..].copy_from_slice(path.as_flattened());
             if !progress(151 + (2 << A)) {
+                nodes.as_flattened_mut().zeroize();
                 return None;
             }
         }
+        nodes.as_flattened_mut().zeroize();
         Some(th(p, Adrs::new(0, tree, FORS_ROOTS, leaf), roots.as_flattened()))
     }
 
@@ -578,12 +602,19 @@ impl SecretKey {
 
     /// Signs `msg` ([`SIGN_WORK`]). `None` if `progress` stopped it, a search gave up, or what was made doesn't
     /// match the kept nodes (a fault, or nodes that aren't this seed's).
-    pub fn sign(&self, msg: &[u8; MESSAGE_LEN], sig: &mut [u8; SIG_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<()> {
+    pub fn sign(
+        &self,
+        msg: &[u8; MESSAGE_LEN],
+        sig: &mut [u8; SIG_LEN],
+        k: &mut dyn Keccak,
+        scratch: &mut Scratch,
+        progress: Progress,
+    ) -> Option<()> {
         let (r, index, indices) = self.randomizer(k, msg, progress)?;
         sig[..N].copy_from_slice(&r);
-        let mut nodes: Zeroizing<Vec<Node>> = Zeroizing::new(vec![[0; N]; 1 << A]);
+        let Scratch { chains, nodes } = scratch;
         let (tree, leaf) = position(index, 0);
-        let mut m = self.fors(k, tree, leaf, &indices, &mut sig[N..N + FORS_LEN], &mut nodes, progress)?;
+        let mut m = self.fors(k, tree, leaf, &indices, &mut sig[N..N + FORS_LEN], nodes, progress)?;
         let mut at = N + FORS_LEN;
         for (layer, &h) in LAYERS.iter().enumerate() {
             let (tree, leaf) = position(index, layer);
@@ -593,13 +624,13 @@ impl SecretKey {
             let adrs = |z, i| Adrs::new(layer, tree, TREE, 0).at(z, i);
             if h == GROUP.trailing_zeros() as usize {
                 let mut leaves = [[0u8; N]; GROUP];
-                self.wots_leaves(k, layer, tree, 0, &mut leaves, Some((leaf, &x, &mut y)), progress)?;
+                self.wots_leaves(k, chains, layer, tree, 0, &mut leaves, Some((leaf, &x, &mut y)), progress)?;
                 m = self.merkle(k, &mut leaves, adrs, Some(leaf), &mut path[..h]);
             } else {
                 // the top tree, its leaf being a kept one: the leaves under its kept node, then the kept nodes
                 let (part, first) = (leaf >> KEPT_HEIGHT, leaf >> KEPT_HEIGHT << KEPT_HEIGHT);
                 let mut low = [[0u8; N]; 1 << KEPT_HEIGHT];
-                self.wots_leaves(k, layer, tree, first, &mut low, Some((leaf, &x, &mut y)), progress)?;
+                self.wots_leaves(k, chains, layer, tree, first, &mut low, Some((leaf, &x, &mut y)), progress)?;
                 let made = self.merkle(k, &mut low, |z, i| top(z, (first >> z) + i), Some(leaf - first), &mut path[..KEPT_HEIGHT]);
                 let mut kept = self.kept;
                 let below = self.merkle(k, &mut kept, |z, i| top(z + KEPT_HEIGHT as u32, i), Some(part), &mut path[KEPT_HEIGHT..PROFILE]);
@@ -623,8 +654,10 @@ pub fn verify(public: &[u8; PUBLIC_LEN], msg: &[u8; MESSAGE_LEN], sig: &[u8; SIG
     // up a tree from node `n` at leaf `j`, with the siblings in `path`
     let climb = |mut n: Node, j: u32, path: &[u8], adrs: &dyn Fn(u32, u32) -> Adrs| {
         for (z, sibling) in (1..).zip(path.chunks_exact(N)) {
-            let pair = if (j >> (z - 1)) & 1 == 0 { [&n[..], sibling] } else { [sibling, &n[..]] };
-            n = th(&p, adrs(z, j >> z), &pair.concat());
+            let mut pair = [0u8; 2 * N];
+            let (l, r) = if (j >> (z - 1)) & 1 == 0 { (&n[..], sibling) } else { (sibling, &n[..]) };
+            put(&mut pair, &[l, r]);
+            n = th(&p, adrs(z, j >> z), &pair);
         }
         n
     };

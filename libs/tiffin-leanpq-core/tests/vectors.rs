@@ -1,7 +1,7 @@
 //! ethereum/lean-sphincs' own vectors (b8baf1b, evm/test/LeanSphincs.t.sol): its keys and signatures, byte
 //! for byte, and what its verifier accepts.
 
-use tiffin_leanpq_core::{CACHE_LEN, MESSAGE_LEN, PUBLIC_LEN, SIG_LEN, SecretKey, Soft, verify};
+use tiffin_leanpq_core::{CACHE_LEN, MESSAGE_LEN, PUBLIC_LEN, SIG_LEN, Scratch, SecretKey, Soft, verify};
 
 struct Vector {
     label: String,
@@ -52,7 +52,8 @@ fn keys_and_signatures_as_the_reference() {
     for (seed, labels) in [([9u8; 32], ["python_key0_0", "python_key0_1"]), ([7u8; 32], ["python_key1_2", "python_key1_3"])] {
         // odd batches, to cross their edges
         let mut k = Soft::new(97);
-        let key = SecretKey::generate(&seed, &mut k, &mut |n| {
+        let mut scratch = Scratch::new();
+        let key = SecretKey::generate(&seed, &mut k, &mut scratch, &mut |n| {
             work += n;
             true
         })
@@ -66,7 +67,7 @@ fn keys_and_signatures_as_the_reference() {
         for x in mine {
             let mut sig = Box::new([0u8; SIG_LEN]);
             let mut signing = 0u32;
-            key.sign(&x.msg, &mut sig, &mut k, &mut |n| {
+            key.sign(&x.msg, &mut sig, &mut k, &mut scratch, &mut |n| {
                 signing += n;
                 true
             })
@@ -81,7 +82,7 @@ fn keys_and_signatures_as_the_reference() {
 #[test]
 fn changed_nodes_change_the_public_key() {
     let mut k = Soft::new(128);
-    let key = SecretKey::generate(&[9; 32], &mut k, &mut |_| true).unwrap();
+    let key = SecretKey::generate(&[9; 32], &mut k, &mut Scratch::new(), &mut |_| true).unwrap();
     let mut cache = key.cache();
     cache[100] ^= 1;
     assert_ne!(SecretKey::from_cache(&[9; 32], &cache, &mut k).public(), key.public());
