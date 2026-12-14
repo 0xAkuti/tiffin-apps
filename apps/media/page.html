@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The media keys app's page in Tiffin's web app (Tiffin docs/app-pages.md): a remote for the
+     computer's media keys, one request byte each. Icons: Lucide (ISC). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
+<title>Media keys</title>
+<style>
+  .remote { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 24px 18px; }
+  .keys { display: flex; align-items: center; justify-content: center; gap: 14px; }
+  .key {
+    display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer;
+  }
+  .key:active { transform: scale(0.96); }
+  .key.big { width: 76px; height: 76px; background: var(--brand); border-color: var(--brand); color: var(--surface); }
+  .key svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .key.big svg { width: 30px; height: 30px; }
+  .err { color: var(--danger); margin: 0; text-align: center; }
+  .hint { margin: 4px 4px 0; text-align: center; }
+</style>
+</head>
+<body>
+<div class="remote card">
+  <div class="keys">
+    <button class="key" data-key="3" aria-label="Previous"><svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg></button>
+    <button class="key big" data-key="1" aria-label="Play or pause"><svg viewBox="0 0 24 24"><polygon points="6 4 14 12 6 20 6 4"/><line x1="17" x2="17" y1="5" y2="19"/><line x1="21" x2="21" y1="5" y2="19"/></svg></button>
+    <button class="key" data-key="2" aria-label="Next"><svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg></button>
+  </div>
+  <div class="keys">
+    <button class="key" data-key="5" aria-label="Volume down"><svg viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg></button>
+    <button class="key" data-key="6" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg></button>
+    <button class="key" data-key="4" aria-label="Volume up"><svg viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.4 18.4a9 9 0 0 0 0-12.7"/></svg></button>
+  </div>
+  <button class="btn sm" data-key="7">Stop</button>
+  <p class="err" id="error" hidden></p>
+</div>
+<p class="faint small hint">The keys work on the computer the Dabao is plugged into, whatever has focus.</p>
+
+<script>
+(() => {
+  const ERRORS = { 1: "The media app didn’t take that", 5: "The Dabao’s media keys aren’t connected: unplug it and plug it back in" };
+  const error = document.getElementById("error");
+  for (const b of document.querySelectorAll("[data-key]"))
+    b.onclick = async () => {
+      error.hidden = true;
+      try {
+        const r = await tiffin.request(Uint8Array.of(+b.dataset.key));
+        if (r[0]) throw new Error(ERRORS[r[0]] ?? "The media app didn’t take that");
+      } catch (e) {
+        error.hidden = false;
+        error.textContent = e.message || String(e);
+      }
+    };
+})();
+</script>
+</body>
+</html>
