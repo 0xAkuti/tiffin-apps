@@ -219,11 +219,24 @@ struct Session {
     pin_for_sign: bool,
 }
 
+/// Where a command comes from. Each has its own session (PINs verified, chained commands), so
+/// a PIN given in one place unlocks nothing in the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Channel {
+    /// The Dabao's smart card reader: GnuPG, OpenSC, the operating system.
+    Reader,
+    /// Tiffin's own channel to the app (`usb-frames`): the app's page in the web app.
+    Frames,
+}
+
 /// The PIV card.
 pub struct Card<P: Platform> {
     pub platform: P,
     session: Session,
     x: Exchange,
+    /// The channel `session` and `x` belong to; the other one's are parked.
+    on: Channel,
+    parked: (Session, Exchange),
     /// The generation of the keys, once known.
     generation: Option<u32>,
 }
@@ -257,10 +270,21 @@ fn name(cn: &str) -> Vec<u8> {
 }
 
 impl<P: Platform> Card<P> {
-    pub fn new(platform: P) -> Self { Card { platform, session: Session::default(), x: Exchange::default(), generation: None } }
+    pub fn new(platform: P) -> Self {
+        Card { platform, session: Session::default(), x: Exchange::default(), on: Channel::Reader, parked: Default::default(), generation: None }
+    }
 
-    /// The response APDU (data, then the status word) to one command APDU.
-    pub fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> {
+    /// The response APDU (data, then the status word) to one command APDU from the reader.
+    pub fn apdu(&mut self, apdu: &[u8]) -> Vec<u8> { self.apdu_on(Channel::Reader, apdu) }
+
+    /// The response APDU to one command APDU on `channel`, in that channel's own session: a PIN
+    /// verified on one doesn't count on the other.
+    pub fn apdu_on(&mut self, channel: Channel, apdu: &[u8]) -> Vec<u8> {
+        if channel != self.on {
+            core::mem::swap(&mut self.session, &mut self.parked.0);
+            core::mem::swap(&mut self.x, &mut self.parked.1);
+            self.on = channel;
+        }
         let mut x = core::mem::take(&mut self.x);
         let r = x.run(apdu, CHAIN_MAX, |c| self.dispatch(c));
         self.x = x;

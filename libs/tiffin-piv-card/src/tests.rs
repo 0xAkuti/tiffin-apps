@@ -258,3 +258,18 @@ fn reset_makes_new_keys() {
     assert_eq!(split(c.apdu(&cmd(0xDB, 0x3F, 0xFF, &[0x5C, 1, 0x7E, 0x53, 0]))).1, SW_SECURITY);
     assert_eq!(c.apdu(&[0, 0xFD, 0, 0]), sw(SW_INS));
 }
+
+#[test]
+fn channels_have_their_own_sessions() {
+    let mut c = card();
+    let select = [0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x03, 0x08, 0x00];
+    assert_eq!(split(c.apdu_on(Channel::Frames, &select)).1, SW_OK);
+    assert_eq!(split(c.apdu_on(Channel::Frames, &cmd(0x20, 0, 0x80, &pin(b"123456")))).1, SW_OK);
+    assert_eq!(split(c.apdu_on(Channel::Frames, &cmd(0x20, 0, 0x80, &[]))).1, SW_OK);
+    // the reader hasn't verified, and its VERIFY doesn't count for the page
+    assert_eq!(split(c.apdu(&cmd(0x20, 0, 0x80, &[]))).1 >> 4, 0x63C);
+    assert_eq!(split(c.apdu_on(Channel::Frames, &cmd(0x20, 0xFF, 0x80, &[]))).1, SW_OK);
+    ok(&mut c, &cmd(0x20, 0, 0x80, &pin(b"123456")));
+    assert_eq!(split(c.apdu_on(Channel::Frames, &cmd(0x20, 0, 0x80, &[]))).1 >> 4, 0x63C);
+    assert_eq!(split(c.apdu(&cmd(0x20, 0, 0x80, &[]))).1, SW_OK);
+}

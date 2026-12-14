@@ -289,3 +289,28 @@ fn challenge_and_errors() {
     assert_eq!(c.apdu(&[0, 0xCA, 0, 0x6E, 0, 0, 0]), sw(SW_WRONG_LENGTH));
     assert_eq!(c.apdu(&[0, 0xC0, 0, 0, 0]), sw(SW_CONDITIONS));
 }
+
+#[test]
+fn channels_have_their_own_sessions() {
+    let mut c = card();
+    // the page selects and verifies on its channel
+    assert_eq!(c.apdu_on(Channel::Frames, &hex("00A4040006D2760001240100")), sw(SW_OK));
+    assert_eq!(c.apdu_on(Channel::Frames, &cmd(0, 0x20, 0, 0x83, b"12345678")), sw(SW_OK));
+    assert_eq!(c.apdu_on(Channel::Frames, &cmd(0, 0x20, 0, 0x83, &[])), sw(SW_OK));
+    // which unlocks nothing for the reader, and the reader's VERIFY nothing for the page
+    assert_eq!(split(c.apdu(&cmd(0, 0x20, 0, 0x83, &[]))).1 >> 4, 0x63C);
+    assert_eq!(split(c.apdu(&cmd(0, 0x47, 0x80, 0, &[0xB6, 0]))).1, SW_SECURITY);
+    ok(&mut c, &cmd(0, 0x20, 0, 0x82, b"123456"));
+    assert_eq!(split(c.apdu_on(Channel::Frames, &cmd(0, 0x20, 0, 0x82, &[]))).1 >> 4, 0x63C);
+    // both stay as they were
+    assert_eq!(c.apdu_on(Channel::Frames, &cmd(0, 0x20, 0, 0x83, &[])), sw(SW_OK));
+    assert_eq!(c.apdu(&cmd(0, 0x20, 0, 0x82, &[])), sw(SW_OK));
+    // the card's data is one: what the page generates, the reader reads
+    let page_key = {
+        let r = c.apdu_on(Channel::Frames, &cmd(0, 0x47, 0x80, 0, &[0xB6, 0]));
+        let (d, s) = split(r);
+        assert_eq!(s, SW_OK);
+        d
+    };
+    assert_eq!(ok(&mut c, &cmd(0, 0x47, 0x81, 0, &[0xB6, 0])), page_key);
+}
