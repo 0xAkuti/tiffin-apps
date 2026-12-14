@@ -10,3 +10,8 @@ check_usb() {
 }
 check_usb "Security key" target/tiffin/tiffin-fido-*.tfn
 check_usb "Ledger" target/tiffin/tiffin-eth-*.tfn
+check_usb "Keyboard" target/tiffin/tiffin-typer-*.tfn
+check_usb "Mouse" target/tiffin/tiffin-mouse-*.tfn
+check_usb "Media keys" target/tiffin/tiffin-media-*.tfn
+check_usb "Smart card" target/tiffin/tiffin-openpgp-*.tfn
+check_usb "Smart card" target/tiffin/tiffin-piv-*.tfn
