@@ -2,7 +2,10 @@
 # Tests the smart card applets with real GnuPG, OpenSC and OpenSSH, with no Dabao: a container
 # with pcscd and vsmartcard's virtual reader, and tiffin-vicc running the applets.
 #
-#   tools/cardtest/run [TIFFIN-VICC] [TEST]    (TEST: openpgp or piv; default both)
+#   tools/cardtest/run [TIFFIN-VICC] [TEST]    (TEST: openpgp, piv or pages; default all)
+#
+# pages runs the card apps' pages' card scripts with Node here first (pages.mjs), then checks
+# the cards they set up in the container (pages.sh).
 #
 # TIFFIN-VICC defaults to target/debug/tiffin-vicc (`cargo build -p tiffin-vicc`).
 set -e
@@ -10,7 +13,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 vicc=$(realpath "${1:-$here/../../target/debug/tiffin-vicc}")
 [ -x "$vicc" ] || { echo "no $vicc: cargo build -p tiffin-vicc" >&2; exit 1; }
 docker build -q -t tiffin-cardtest "$here" > /dev/null
-for t in ${2:-openpgp piv}; do
+for t in ${2:-openpgp piv pages}; do
     echo "== $t"
+    if [ "$t" = pages ]; then
+        work=$(mktemp -d)
+        node "$here/pages.mjs" "$vicc" "$work" 2> "$work/vicc.log"
+        docker run --rm -v "$vicc":/cardtest/tiffin-vicc:ro -v "$work":/work tiffin-cardtest /cardtest/pages.sh
+        continue
+    fi
     docker run --rm -v "$vicc":/cardtest/tiffin-vicc:ro tiffin-cardtest "/cardtest/$t.sh"
 done

@@ -5,4 +5,4 @@ RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends pcscd vsmartcard-vpcd gnupg scdaemon opensc openssh-client openssl python3 procps \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -m tester
-COPY pinentry gpgdrive.py openpgp.sh piv.sh /cardtest/
+COPY pinentry gpgdrive.py openpgp.sh piv.sh pages.sh /cardtest/
