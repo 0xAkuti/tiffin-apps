@@ -14,7 +14,7 @@
     display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.35fr);
     width: 100%; gap: 1px;
   }
-  #sides button { padding: 0; min-width: 0; height: 40px; justify-content: center; }
+  #sides button { padding: 0; min-width: 0; height: 56px; flex-direction: column; justify-content: center; gap: 2px; }
   .pick { display: flex; gap: 16px; justify-content: center; align-items: center; }
   .count { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
   .count span { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -24,7 +24,7 @@
     #sides button { font-size: .82rem; }
     .pick { gap: 10px; }
     .count { gap: 3px; }
-    .pick .roll { padding-inline: 8px; }
+    .pick .roll { padding-inline: 5px; gap: 4px; font-size: .9rem; }
   }
   @media (max-width: 285px) {
     #sides { grid-template-columns: repeat(4, 1fr); }
@@ -38,17 +38,24 @@
     background: radial-gradient(ellipse at 50% 30%, oklch(0.5 0.09 160), oklch(0.36 0.07 165));
   }
   .felt .faint { color: oklch(1 0 0 / 0.7); }
-  .dice { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+  .dice { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 100%; }
   .die {
-    width: 56px; height: 56px; display: grid; place-items: center; border-radius: 12px;
-    background: linear-gradient(160deg, white, oklch(0.93 0.01 85)); color: oklch(0.22 0.01 85);
-    font-size: 1.4rem; font-weight: 700;
-    box-shadow: 0 3px 0 oklch(0.8 0.01 85), 0 6px 14px oklch(0 0 0 / 0.3);
+    width: 76px; height: 76px; color: #172f2a;
+    filter: drop-shadow(0 3px 0 #82938a) drop-shadow(0 6px 6px #001c1680);
     animation: tumble 0.5s var(--ease) both; animation-delay: calc(var(--i) * 45ms);
   }
-  .die.pips { grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 9px; gap: 2px; }
-  .die.pips span { width: 9px; height: 9px; border-radius: 50%; place-self: center; }
-  .die.pips span.on { background: oklch(0.22 0.01 85); }
+  .die text { font-weight: 720; text-anchor: middle; fill: currentColor; }
+  .facets { stroke: #ffffff9c; stroke-width: 1.1; stroke-linejoin: round; }
+  .shell { fill: #f9f8ef; }
+  .light { fill: #fff; }
+  .mid { fill: #dfe5dc; }
+  .shade { fill: #b6c6bd; }
+  .dark { fill: #94a99f; }
+  #sides svg { width: 23px; height: 23px; }
+  .glyph .facets { stroke: currentColor; stroke-width: 4; }
+  .glyph .facets > * { fill: none; }
+  #sides [aria-selected=true] { color: var(--brand); }
+  @media (max-width: 285px) { .die { width: 62px; height: 62px; } }
   @keyframes tumble {
     from { opacity: 0; transform: translateY(-26px) rotate(-200deg) scale(0.6); }
     to { opacity: 1; transform: none; }
@@ -143,7 +150,6 @@ globalThis.fair = (() => {
   const DICE = [4, 6, 8, 10, 12, 20, 100];
   const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
   const ICONS = {
-    dice: '<rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/>',
     check: '<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m16 9-5.5 5.5L8 12"/>',
     alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   };
@@ -170,7 +176,6 @@ globalThis.fair = (() => {
     return r;
   }
 
-  $("sides").innerHTML = DICE.map((d) => `<button role="tab" data-d="${d}">d${d}</button>`).join("");
   function controls() {
     for (const button of $("sides").children) {
       button.setAttribute("aria-selected", String(Number(button.dataset.d) === sides));
@@ -180,14 +185,77 @@ globalThis.fair = (() => {
     $("less").disabled = rolling || count <= 1;
     $("more").disabled = rolling || count >= 10;
     $("roll").disabled = !key || rolling;
-    $("roll").innerHTML = `${icon("dice")} ${rolling ? "Rolling…" : `Roll ${count}d${sides}`}`;
+    $("roll").innerHTML = `${glyph(sides)} ${rolling ? "Rolling…" : `Roll ${count}d${sides}`}`;
   }
 
   const sum = (r) => r.dice.reduce((a, b) => a + b, 0);
 
-  function die(d, i, pips) {
-    const face = pips ? [...Array(9).keys()].map((p) => `<span class="${PIPS[d].includes(p) ? "on" : ""}"></span>`).join("") : d;
-    return `<span class="die ${pips ? "pips" : ""}" style="--i:${i}" aria-label="${d}">${face}</span>`;
+  // The same 80 × 80 outlines serve as line icons in the picker and shaded dice on the felt.
+  // Leave the central face clear for the result, including three digits on the percentile die.
+  const shapes = {
+    4: {
+      shell: "M40 5 77 64 40 74 3 64Z", y: 55,
+      shade: "M3 64 40 74 40 62Z", dark: "M40 62 40 74 77 64Z",
+    },
+    6: {
+      shell: "M20 9H60Q71 9 71 20V60Q71 71 60 71H20Q9 71 9 60V20Q9 9 20 9Z",
+    },
+    8: {
+      shell: "M40 3 76 43 40 77 4 43Z", y: 43,
+      light: "M4 43 40 3 13 50Z", mid: "M40 3 76 43 67 50Z",
+      shade: "M4 43 13 50 67 50 40 77Z", dark: "M67 50 76 43 40 77Z",
+    },
+    10: {
+      shell: "M40 3 73 25 76 44 40 77 4 44 7 25Z", y: 43,
+      light: "M7 25 40 3 17 42 4 44Z", mid: "M40 3 73 25 76 44 63 42Z",
+      shade: "M4 44 17 42 40 56 40 77Z", dark: "M40 56 63 42 76 44 40 77Z",
+    },
+    12: {
+      shell: "M40 3 62 10 75 29 75 51 62 70 40 77 18 70 5 51 5 29 18 10Z", y: 48,
+      light: "M40 3 40 16 17 33 5 29 18 10Z",
+      mid: "M40 3 62 10 75 29 63 33 40 16Z M5 29 17 33 26 59 18 70 5 51Z",
+      shade: "M63 33 75 29 75 51 62 70 54 59Z",
+      dark: "M26 59 54 59 62 70 40 77 18 70Z",
+    },
+    20: {
+      shell: "M40 3 73 21 73 59 40 77 7 59 7 21Z", y: 51,
+      light: "M7 21 40 3 40 14Z M7 21 40 14 15 56Z",
+      mid: "M40 3 73 21 40 14Z M7 21 15 56 7 59Z M40 14 73 21 65 56Z",
+      shade: "M73 21 73 59 65 56Z M15 56 65 56 40 77Z",
+      dark: "M7 59 15 56 40 77Z M65 56 73 59 40 77Z",
+    },
+    100: {
+      shell: "M40 3A37 37 0 1 1 40 77A37 37 0 1 1 40 3Z", y: 47,
+      light: "M40 3 51 15 29 15Z M29 15 15 28 14 14Z M15 28 12 40 3 40Z",
+      mid: "M14 14 40 3 29 15Z M3 40 14 14 15 28Z M40 3 66 14 51 15Z M51 15 66 14 65 28Z M65 28 77 40 68 40Z M3 40 12 40 15 52Z",
+      shade: "M66 14 77 40 65 28Z M3 40 15 52 14 66Z M15 52 29 65 14 66Z M29 65 51 65 40 77Z M68 40 77 40 65 52Z M51 65 65 52 66 66Z",
+      dark: "M14 66 29 65 40 77Z M40 77 51 65 66 66Z M65 52 77 40 66 66Z",
+    },
+  };
+
+  function facets(size) {
+    const { y, ...paths } = shapes[size];
+    return `<g class="facets">${Object.entries(paths)
+      .map(([tone, path]) => `<path class="${tone}" d="${path}"/>`).join("")}</g>`;
+  }
+
+  const dots = value => PIPS[value].map(p =>
+    `<circle cx="${24 + 16 * (p % 3)}" cy="${24 + 16 * Math.floor(p / 3)}" r="5" fill="currentColor"/>`
+  ).join("");
+
+  function glyph(size) {
+    // At icon size the percentile die only needs one ring of facets.
+    const outline = size === 100
+      ? '<g class="facets"><circle cx="40" cy="40" r="36"/><path d="M40 13 59 21 67 40 59 59 40 67 21 59 13 40 21 21Z M40 4V13 M40 67V76 M4 40H13 M67 40H76"/></g>'
+      : facets(size);
+    return `<svg class="glyph" width="19" height="19" viewBox="0 0 80 80" aria-hidden="true">${outline}${size === 6 ? dots(3) : ""}</svg>`;
+  }
+
+  function die(value, i, size) {
+    const face = size === 6 && PIPS[value]
+      ? dots(value)
+      : `<text x="40" y="${shapes[size].y ?? 48}" font-size="${value >= 100 ? 21 : value >= 10 ? 22 : 25}">${value}</text>`;
+    return `<svg class="die" viewBox="0 0 80 80" style="--i:${i}" role="img" aria-label="d${size} rolled ${value}">${facets(size)}${face}</svg>`;
   }
 
   function show(last) {
@@ -195,7 +263,7 @@ globalThis.fair = (() => {
       ? `<span class="badge ok">${icon("check", 13)} Signed by your Dabao</span>`
       : `<span class="badge danger">${icon("alert", 13)} Not signed by your Dabao</span>`;
     $("felt").innerHTML =
-      `<div class="dice">${last.dice.map((d, i) => die(d, i, last.sides === 6)).join("")}</div>` +
+      `<div class="dice">${last.dice.map((d, i) => die(d, i, last.sides)).join("")}</div>` +
       `<p class="total">${last.dice.length > 1 ? `<b>${sum(last)}</b>` : ""}${badge}</p>`;
     $("history").hidden = false;
     $("rolls").innerHTML = history
@@ -230,6 +298,9 @@ globalThis.fair = (() => {
     }
   }
 
+  $("sides").innerHTML = DICE.map(size =>
+    `<button role="tab" data-d="${size}">${glyph(size)}d${size}</button>`
+  ).join("");
   $("sides").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-d]");
     if (b) (sides = Number(b.dataset.d)), controls();
