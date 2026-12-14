@@ -1,0 +1,546 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The OpenPGP card app's page in Tiffin's web app (Tiffin docs/app-pages.md): set up the card
+     with no GnuPG. It speaks to the card through Tiffin's own channel ([1, APDU…] in, the
+     response out), in a session of its own: PINs given here unlock nothing for GnuPG. Making keys
+     also makes the public key GnuPG imports, signed by the card. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
+<title>OpenPGP card</title>
+<style>
+  .sec { margin-bottom: 18px; }
+  .sec .group-title { margin: 0 4px 8px; }
+  .row-text code { font-size: 0.86rem; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .sheet { display: flex; flex-direction: column; gap: 12px; padding: 18px; margin-bottom: 18px; }
+  .sheet h2 { margin: 0; font-size: 1rem; }
+  .sheet .tf-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 420px) { .two { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field input { width: 100%; }
+  .err { color: var(--danger); margin: 0; }
+  .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .steps code { user-select: all; }
+  .sk { height: 160px; border-radius: var(--r-lg); background: var(--surface-2); }
+  .hint { margin: 4px 4px 0; }
+</style>
+</head>
+<body>
+<div id="sheet" class="sheet card" hidden></div>
+<div id="error" class="callout danger" hidden></div>
+<div id="main"><div class="sk"></div></div>
+
+<script id="pgp">
+// The card and OpenPGP parts, with nothing of the page: tests run this as it runs here.
+(() => {
+  const cat = (...parts) => {
+    const out = [];
+    for (const p of parts) for (const b of p) out.push(b);
+    return Uint8Array.from(out);
+  };
+  const u16 = (n) => [(n >> 8) & 255, n & 255];
+  const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const utf8 = (s) => new TextEncoder().encode(s);
+  const text = (b) => new TextDecoder().decode(b);
+  const b64 = (b) => btoa(String.fromCharCode(...b));
+
+  class CardError extends Error {
+    constructor(message, sw) {
+      super(message);
+      this.sw = sw;
+    }
+  }
+
+  /** A short command APDU, with Le. */
+  const apdu = (ins, p1, p2, data = []) => cat([0, ins, p1, p2], data.length ? [data.length, ...data] : [], [0]);
+
+  /** Sends one command and follows GET RESPONSE: { data, sw }. */
+  async function transmit(send, command, touch) {
+    let r = await send(command, touch);
+    let data = r.slice(0, -2);
+    let sw = (r[r.length - 2] << 8) | r[r.length - 1];
+    while (sw >> 8 === 0x61) {
+      r = await send(Uint8Array.of(0, 0xc0, 0, 0, sw & 255));
+      data = cat(data, r.slice(0, -2));
+      sw = (r[r.length - 2] << 8) | r[r.length - 1];
+    }
+    return { data, sw };
+  }
+
+  const PIN_NAMES = { 0x81: "PIN", 0x82: "PIN", 0x83: "Admin PIN" };
+  function failure(sw, ref) {
+    const pin = PIN_NAMES[ref] ?? "PIN";
+    if (sw >> 4 === 0x63c) return new CardError(sw & 15 ? `Wrong ${pin}, ${sw & 15} ${(sw & 15) === 1 ? "try" : "tries"} left` : `${pin} blocked`, sw);
+    if (sw === 0x6983) return new CardError(`${pin} blocked`, sw);
+    if (sw === 0x6982) return new CardError(`Enter the ${pin} first`, sw);
+    if (sw === 0x6600) return new CardError("Nobody touched the Dabao", sw);
+    if (sw === 0x6700) return new CardError(`That ${pin} is too short or too long`, sw);
+    if (sw === 0x6285) return new CardError("The card is being reset: open this page again", sw);
+    return new CardError(`The card said no (${sw.toString(16).toUpperCase()})`, sw);
+  }
+
+  async function ok(send, command, ref, touch) {
+    const r = await transmit(send, command, touch);
+    if (r.sw === 0x9000) return r.data;
+    const pinCommand = [0x20, 0x24, 0x2c].includes(command[1]);
+    // a wrong PIN: the card says 6982, and its PW status how many tries are left
+    if (pinCommand && r.sw === 0x6982) {
+      const pw = (await transmit(send, apdu(0xca, 0, 0xc4))).data;
+      const left = pw[ref === 0x83 ? 6 : 4] ?? 0;
+      throw failure(0x63c0 | left, ref);
+    }
+    if (pinCommand && r.sw === 0x6a80) throw new CardError(`The new ${PIN_NAMES[ref] ?? "PIN"} is too short`, r.sw);
+    throw failure(r.sw, ref);
+  }
+
+  const AID = [0xd2, 0x76, 0x00, 0x01, 0x24, 0x01];
+  const select = (send) => ok(send, apdu(0xa4, 4, 0, AID));
+  const getData = (send, tag) => ok(send, apdu(0xca, tag >> 8, tag & 255));
+
+  /** BER-TLV: the value of the first `tag` in `b`, looking into constructed ones. */
+  function find(b, tag) {
+    let i = 0;
+    while (i < b.length) {
+      let t = b[i++];
+      const constructed = t & 0x20;
+      if ((t & 0x1f) === 0x1f) {
+        t = (t << 8) | b[i++];
+        while (b[i - 1] & 0x80) t = (t << 8) | b[i++];
+      }
+      let n = b[i++];
+      if (n === 0x81) n = b[i++];
+      else if (n === 0x82) {
+        n = (b[i] << 8) | b[i + 1];
+        i += 2;
+      }
+      const v = b.slice(i, i + n);
+      if (t === tag) return v;
+      if (constructed) {
+        const inner = find(v, tag);
+        if (inner) return inner;
+      }
+      i += n;
+    }
+    return null;
+  }
+
+  const SLOTS = [
+    { name: "sig", crt: 0xb6, fp: 0xc7, date: 0xce, title: "Signature" },
+    { name: "dec", crt: 0xb8, fp: 0xc8, date: 0xcf, title: "Encryption" },
+    { name: "aut", crt: 0xa4, fp: 0xc9, date: 0xd0, title: "Authentication" },
+  ];
+
+  /** What the card says about itself. */
+  async function status(send) {
+    await select(send);
+    const aid = await getData(send, 0x4f);
+    const pw = await getData(send, 0xc4);
+    const fps = await getData(send, 0xc5);
+    const dates = await getData(send, 0xcd);
+    const name = await getData(send, 0x5b);
+    const login = await getData(send, 0x5e);
+    const counter = find(await getData(send, 0x7a), 0x93) ?? [0, 0, 0];
+    const keys = SLOTS.map((s, i) => {
+      const fp = fps.slice(i * 20, i * 20 + 20);
+      const d = dates.slice(i * 4, i * 4 + 4);
+      const set = fp.some((x) => x);
+      return { ...s, fingerprint: set ? hex(fp) : null, created: set ? ((d[0] << 24) | (d[1] << 16) | (d[2] << 8) | d[3]) >>> 0 : 0 };
+    });
+    return {
+      serial: hex(aid.slice(10, 14)),
+      manufacturer: hex(aid.slice(8, 10)),
+      tries: { pin: pw[4], reset: pw[5], admin: pw[6] },
+      keys,
+      name: holderName(text(name)),
+      email: text(login),
+      signatures: (counter[0] << 16) | (counter[1] << 8) | counter[2],
+    };
+  }
+
+  /** The card's name field is "Surname<<Given names", with "<" for spaces. */
+  const cardName = (n) => {
+    const words = n.trim().split(/\s+/).filter(Boolean);
+    if (words.length < 2) return words.join("");
+    return `${words.at(-1)}<<${words.slice(0, -1).join("<")}`;
+  };
+  const holderName = (n) => {
+    const [last, given] = n.split("<<");
+    return given === undefined ? n.replace(/</g, " ") : `${given.replace(/</g, " ")} ${last.replace(/</g, " ")}`.trim();
+  };
+
+  const verify = (send, ref, pin) => ok(send, apdu(0x20, 0, ref, utf8(pin)), ref);
+  const changePin = (send, ref, old, pin) => ok(send, apdu(0x24, 0, ref, utf8(old + pin)), ref);
+  async function unblock(send, admin, pin) {
+    await verify(send, 0x83, admin);
+    await ok(send, apdu(0x2c, 2, 0x81, utf8(pin)), 0x81);
+  }
+  async function setHolder(send, admin, name, email) {
+    await verify(send, 0x83, admin);
+    await ok(send, apdu(0xda, 0, 0x5b, utf8(cardName(name))), 0x83);
+    await ok(send, apdu(0xda, 0, 0x5e, utf8(email)), 0x83);
+  }
+  /** Factory reset: with the Admin PIN, or none once it is blocked. Back to the default PINs. */
+  async function reset(send, admin) {
+    if (admin) await verify(send, 0x83, admin);
+    await ok(send, Uint8Array.of(0, 0xe6, 0, 0), 0x83);
+    await ok(send, Uint8Array.of(0, 0x44, 0, 0), 0x83);
+  }
+
+  /** A slot's public key on the card (no PIN needed): 32 bytes. */
+  async function publicKey(send, slot) {
+    const r = await ok(send, apdu(0x47, 0x81, 0, [slot.crt, 0]));
+    return find(r, 0x86);
+  }
+
+  // --- OpenPGP (RFC 4880; EdDSA and ECDH on Curve25519 as GnuPG writes them)
+
+  const ED25519_OID = [0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01];
+  const CV25519_OID = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01];
+  const ALG_ECDH = 18;
+  const ALG_EDDSA = 22;
+  const HASH_SHA512 = 10;
+
+  /** A multiprecision integer of big-endian `b`. */
+  function mpi(b) {
+    let i = 0;
+    while (i < b.length - 1 && b[i] === 0) i++;
+    const v = b.slice(i);
+    const bits = (v.length - 1) * 8 + (v[0] ? 32 - Math.clz32(v[0]) : 0);
+    return cat(u16(bits), v);
+  }
+
+  /** A public key packet's body: v4, `created`, the curve and the key (0x40, then its 32 bytes). */
+  function keyBody(slot, created, pub) {
+    const point = mpi(cat([0x40], pub));
+    if (slot.name === "dec") return cat([4], u32(created), [ALG_ECDH, CV25519_OID.length], CV25519_OID, point, [3, 1, 8, 7]);
+    return cat([4], u32(created), [ALG_EDDSA, ED25519_OID.length], ED25519_OID, point);
+  }
+
+  const sha = async (alg, b) => new Uint8Array(await crypto.subtle.digest(alg, b));
+  const fingerprint = (body) => sha("SHA-1", cat([0x99], u16(body.length), body));
+
+  function packet(tag, body) {
+    const n = body.length;
+    const len = n < 192 ? [n] : n < 8384 ? [((n - 192) >> 8) + 192, (n - 192) & 255] : [255, ...u32(n)];
+    return cat([0xc0 | tag], len, body);
+  }
+  const sub = (type, data) => cat([data.length + 1, type], data);
+
+  /** A signature packet; `sign` gets the digest and gives the card's 64-byte signature. */
+  async function signature(type, hashed, unhashed, material, sign) {
+    const head = cat([4, type, ALG_EDDSA, HASH_SHA512], u16(hashed.length), hashed);
+    const digest = await sha("SHA-512", cat(material, head, [4, 0xff], u32(head.length)));
+    const sig = await sign(digest);
+    return packet(2, cat(head, u16(unhashed.length), unhashed, digest.slice(0, 2), mpi(sig.slice(0, 32)), mpi(sig.slice(32, 64))));
+  }
+
+  /** The public key GnuPG imports: the signature key with `uid`, the encryption and authentication
+   *  keys as its subkeys, each bound by a signature of the card. */
+  async function publicKeyBlock(keys, uid, now, sign) {
+    const [sig, dec, aut] = keys;
+    const primary = keyBody(sig, sig.created, sig.pub);
+    const fp = await fingerprint(primary);
+    const issuer = cat(sub(33, cat([4], fp)));
+    const keyId = sub(16, fp.slice(12));
+    const with99 = (b) => cat([0x99], u16(b.length), b);
+    const user = utf8(uid);
+    const certified = await signature(
+      0x13,
+      cat(issuer, sub(2, u32(now)), sub(27, [0x03]), sub(11, [9, 8, 7]), sub(21, [10, 9, 8]), sub(22, [2, 3, 1]), sub(30, [1]), sub(23, [0x80])),
+      keyId,
+      cat(with99(primary), [0xb4], u32(user.length), user),
+      sign,
+    );
+    const parts = [packet(6, primary), packet(13, user), certified];
+    for (const [k, flags] of [[dec, 0x0c], [aut, 0x20]]) {
+      const body = keyBody(k, k.created, k.pub);
+      parts.push(packet(14, body));
+      parts.push(await signature(0x18, cat(issuer, sub(2, u32(now)), sub(27, [flags])), keyId, cat(with99(primary), with99(body)), sign));
+    }
+    return armor(cat(...parts));
+  }
+
+  function crc24(b) {
+    let crc = 0xb704ce;
+    for (const x of b) {
+      crc ^= x << 16;
+      for (let i = 0; i < 8; i++) {
+        crc <<= 1;
+        if (crc & 0x1000000) crc ^= 0x1864cfb;
+      }
+    }
+    return crc & 0xffffff;
+  }
+
+  function armor(b) {
+    const lines = b64(b).match(/.{1,64}/g).join("\n");
+    const crc = crc24(b);
+    return `-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n${lines}\n=${b64([crc >> 16, (crc >> 8) & 255, crc & 255])}\n-----END PGP PUBLIC KEY BLOCK-----\n`;
+  }
+
+  /** The authentication key as a line for authorized_keys. */
+  function sshKey(pub, comment) {
+    const str = (b) => cat(u32(b.length), b);
+    return `ssh-ed25519 ${b64(cat(str(utf8("ssh-ed25519")), str(pub)))} ${comment}`;
+  }
+
+  /** Signs a digest on the card: the PIN again (the card asks for it before each signature), and a touch. */
+  const signer = (send, pin) => async (digest) => {
+    await verify(send, 0x81, pin);
+    return ok(send, apdu(0x2a, 0x9e, 0x9a, digest), 0x81, "Sign your public key");
+  };
+
+  /** The card's keys with their public parts, checked against the fingerprints on the card. */
+  async function cardKeys(send, st) {
+    const out = [];
+    for (const k of st.keys) {
+      if (!k.fingerprint) throw new CardError("The card has no keys");
+      const pub = await publicKey(send, k);
+      const fp = hex(await fingerprint(keyBody(k, k.created, pub)));
+      if (fp !== k.fingerprint) throw new CardError("These keys weren't made here: export the public key with GnuPG");
+      out.push({ ...k, pub });
+    }
+    return out;
+  }
+
+  /** New keys on the card, with their fingerprints and dates, and the public key for them. */
+  async function makeKeys(send, { admin, pin, name, email, now }) {
+    await verify(send, 0x83, admin);
+    const keys = [];
+    for (const s of SLOTS) {
+      const pub = find(await ok(send, apdu(0x47, 0x80, 0, [s.crt, 0]), 0x83), 0x86);
+      const fp = await fingerprint(keyBody(s, now, pub));
+      await ok(send, apdu(0xda, 0, s.date, u32(now)), 0x83);
+      await ok(send, apdu(0xda, 0, s.fp, fp), 0x83);
+      keys.push({ ...s, pub, created: now, fingerprint: hex(fp) });
+    }
+    await setHolder(send, admin, name, email);
+    return { keys, block: await publicKeyBlock(keys, userId(name, email), now, signer(send, pin)) };
+  }
+
+  const userId = (name, email) => (email ? `${name} <${email}>` : name);
+
+  async function exportKey(send, { pin, name, email, now }) {
+    const st = await status(send);
+    const keys = await cardKeys(send, st);
+    return { keys, block: await publicKeyBlock(keys, userId(name, email), now, signer(send, pin)) };
+  }
+
+  globalThis.pgp = { CardError, transmit, status, verify, changePin, unblock, setHolder, reset, publicKey, makeKeys, exportKey, sshKey, cardName, holderName, keyBody, fingerprint, crc24, hex, SLOTS };
+})();
+</script>
+
+<script>
+(() => {
+  const P = globalThis.pgp;
+  const send = (command, touch) => tiffin.request(Uint8Array.of(1, ...command), touch ? { touch } : undefined);
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const tries = (n) => (n === 0 ? "Blocked" : `${n} ${n === 1 ? "try" : "tries"} left`);
+  const groups = (fp) => fp.match(/.{4}/g).join(" ");
+  const now = () => Math.floor(Date.now() / 1000);
+  let st = null;
+
+  function error(e) {
+    $("error").hidden = !e;
+    $("error").textContent = e ? (e.message || String(e)) : "";
+  }
+
+  async function load() {
+    try {
+      st = await P.status(send);
+      error(null);
+    } catch (e) {
+      error(e);
+    }
+    render();
+  }
+
+  function render() {
+    if (!st) return ($("main").innerHTML = "");
+    const has = st.keys.every((k) => k.fingerprint);
+    $("main").innerHTML = `
+      <section class="sec">
+        <h2 class="group-title">Keys</h2>
+        <div class="group">
+          ${st.keys.map((k) => `
+            <div class="row"><span class="row-text"><span>${k.title}</span>
+              <span class="sub">${k.fingerprint ? `<code>${groups(k.fingerprint)}</code>` : "None"}</span></span></div>`).join("")}
+        </div>
+        <div class="actions">
+          ${has
+            ? `<button class="btn primary" id="export">Public key</button>
+               <button class="btn" id="ssh">Copy SSH key</button>
+               <button class="btn" id="make">New keys</button>`
+            : `<button class="btn primary" id="make">Make keys</button>`}
+        </div>
+      </section>
+      <section class="sec">
+        <h2 class="group-title">PINs</h2>
+        <div class="group">
+          <div class="row"><span class="row-text"><span>PIN</span><span class="sub">${tries(st.tries.pin)}</span></span>
+            <span class="row-end">${st.tries.pin ? `<button class="btn sm" id="pin">Change</button>` : `<button class="btn sm" id="unblock">Unblock</button>`}</span></div>
+          <div class="row"><span class="row-text"><span>Admin PIN</span><span class="sub">${tries(st.tries.admin)}</span></span>
+            <span class="row-end">${st.tries.admin ? `<button class="btn sm" id="admin">Change</button>` : ""}</span></div>
+        </div>
+        <p class="faint small hint">A new card's PIN is 123456 and its Admin PIN 12345678. Change both.</p>
+      </section>
+      <section class="sec">
+        <h2 class="group-title">Card</h2>
+        <div class="group">
+          <div class="row"><span class="row-text"><span>Name</span><span class="sub">${esc(st.name || "None")}${st.email ? ` · ${esc(st.email)}` : ""}</span></span>
+            <span class="row-end"><button class="btn sm" id="holder">Change</button></span></div>
+          <div class="row"><span class="row-text"><span>Serial number</span><span class="sub"><code>${st.manufacturer} ${st.serial}</code></span></span></div>
+          <div class="row"><span class="row-text"><span>Signatures made</span><span class="sub">${st.signatures}</span></span></div>
+          <div class="row"><span class="row-text"><span>Reset card</span><span class="sub">New PINs and no keys</span></span>
+            <span class="row-end"><button class="btn sm danger" id="reset">Reset</button></span></div>
+        </div>
+      </section>`;
+    const on = (id, f) => $(id)?.addEventListener("click", f);
+    on("make", () => sheet(has ? "renew" : "make"));
+    on("export", () => sheet("export"));
+    on("ssh", copySsh);
+    on("pin", () => sheet("pin"));
+    on("admin", () => sheet("admin"));
+    on("unblock", () => sheet("unblock"));
+    on("holder", () => sheet("holder"));
+    on("reset", () => sheet("reset"));
+  }
+
+  const field = (id, label, type = "password", value = "", extra = "") =>
+    `<label class="field"><span>${label}</span><input id="${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
+  const SIGN_HINT = `<p class="muted small">Then touch PB1 three times, or hold it for 2 seconds once, to sign your public key.</p>`;
+
+  const SHEETS = {
+    make: () => ({
+      title: "Make keys",
+      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "email", st.email)}</div>
+             <div class="two">${field("admin", "Admin PIN")}${field("pin", "PIN")}</div>${SIGN_HINT}`,
+      go: "Make keys",
+      run: async (v) => saved(await P.makeKeys(send, { ...v, now: now() })),
+    }),
+    renew: () => ({
+      ...SHEETS.make(),
+      title: "New keys",
+      warn: "The old keys stop working on this card. Files encrypted to them can't be opened here any more.",
+      danger: true,
+    }),
+    export: () => ({
+      title: "Public key",
+      body: `<div class="two">${field("name", "Name", "text", st.name)}${field("email", "Email", "email", st.email)}</div>
+             ${field("pin", "PIN")}${SIGN_HINT}`,
+      go: "Make public key",
+      run: async (v) => saved(await P.exportKey(send, { ...v, now: now() })),
+    }),
+    pin: () => ({
+      title: "Change PIN",
+      body: `${field("old", "Current PIN")}<div class="two">${field("new", "New PIN", "password", "", 'minlength="6"')}${field("again", "New PIN again")}</div>`,
+      go: "Change",
+      run: async (v) => (same(v), await P.changePin(send, 0x81, v.old, v.new), done("PIN changed")),
+    }),
+    admin: () => ({
+      title: "Change Admin PIN",
+      body: `${field("old", "Current Admin PIN")}<div class="two">${field("new", "New Admin PIN", "password", "", 'minlength="8"')}${field("again", "New Admin PIN again")}</div>`,
+      go: "Change",
+      run: async (v) => (same(v), await P.changePin(send, 0x83, v.old, v.new), done("Admin PIN changed")),
+    }),
+    unblock: () => ({
+      title: "Unblock PIN",
+      body: `${field("admin", "Admin PIN")}<div class="two">${field("new", "New PIN")}${field("again", "New PIN again")}</div>`,
+      go: "Unblock",
+      run: async (v) => (same(v), await P.unblock(send, v.admin, v.new), done("PIN unblocked")),
+    }),
+    holder: () => ({
+      title: "Name",
+      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "email", st.email)}</div>${field("admin", "Admin PIN")}`,
+      go: "Save",
+      run: async (v) => (await P.setHolder(send, v.admin, v.name, v.email), done("Saved")),
+    }),
+    reset: () => ({
+      title: "Reset card",
+      warn: "The keys are gone for good, and the PINs are 123456 and 12345678 again.",
+      body: st.tries.admin ? field("admin", "Admin PIN") : "",
+      go: "Reset",
+      danger: true,
+      run: async (v) => (await P.reset(send, v.admin || null), done("Card reset")),
+    }),
+  };
+
+  function same(v) {
+    if (v.new !== v.again) throw new Error("The new PINs don't match");
+  }
+
+  function done(what) {
+    close();
+    load();
+    return what;
+  }
+
+  async function saved({ keys, block }) {
+    const id = keys[0].fingerprint.slice(-16);
+    const file = `openpgp-${id}.asc`;
+    if (tiffin.save) await tiffin.save(file, block);
+    else await tiffin.copy(block);
+    $("sheet").innerHTML = `
+      <h2>Public key ${tiffin.save ? "saved" : "copied"}</h2>
+      <ol class="steps">
+        <li>Import it: <code>gpg --import ${tiffin.save ? file : "key.asc"}</code></li>
+        <li>Link it to the card: <code>gpg --card-status</code></li>
+      </ol>
+      <div class="tf-actions"><button class="btn" id="copykey">Copy key</button><button class="btn primary" id="close">Done</button></div>`;
+    $("copykey").onclick = () => tiffin.copy(block);
+    $("close").onclick = () => done();
+    load();
+  }
+
+  function close() {
+    $("sheet").hidden = true;
+    $("sheet").innerHTML = "";
+  }
+
+  function sheet(kind) {
+    const s = SHEETS[kind]();
+    const el = $("sheet");
+    el.hidden = false;
+    el.innerHTML = `<h2>${s.title}</h2>${s.warn ? `<div class="callout warn">${s.warn}</div>` : ""}${s.body}
+      <p class="err" id="sheet-error" hidden></p>
+      <div class="tf-actions"><button class="btn" id="cancel">Cancel</button>
+        <button class="btn ${s.danger ? "danger" : "primary"}" id="go">${s.go}</button></div>`;
+    el.querySelector("input")?.focus();
+    $("cancel").onclick = close;
+    el.onsubmit = (e) => e.preventDefault();
+    el.onkeydown = (e) => e.key === "Enter" && e.target.tagName === "INPUT" && $("go").click();
+    $("go").onclick = async () => {
+      const v = Object.fromEntries([...el.querySelectorAll("input")].map((i) => [i.id, i.value.trim()]));
+      const go = $("go");
+      go.disabled = true;
+      $("sheet-error").hidden = true;
+      try {
+        await s.run(v);
+      } catch (e) {
+        $("sheet-error").hidden = false;
+        $("sheet-error").textContent = e.message || String(e);
+        if (go.isConnected) go.disabled = false;
+        load();
+      }
+    };
+  }
+
+  async function copySsh() {
+    try {
+      const pub = await P.publicKey(send, st.keys[2]);
+      await tiffin.copy(P.sshKey(pub, `openpgp:${st.manufacturer}${st.serial}`));
+    } catch (e) {
+      error(e);
+    }
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>
