@@ -189,6 +189,7 @@
   const C = globalThis.piv;
   const send = (command, touch) => tiffin.request(Uint8Array.of(1, ...command), touch ? { touch } : undefined);
   const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const tries = (n) => (n === 0 ? "Blocked" : `${n} ${n === 1 ? "try" : "tries"} left`);
   let st = null;
 
@@ -239,41 +240,36 @@
       </section>`;
     const on = (id, f) => $(id)?.addEventListener("click", f);
     on("ssh", copySsh);
-    on("pin", () => sheet("pin"));
-    on("puk", () => sheet("puk"));
-    on("unblock", () => sheet("unblock"));
-    on("reset", () => sheet("reset"));
+    on("pin", () => form("pin"));
+    on("puk", () => form("puk"));
+    on("unblock", () => form("unblock"));
+    on("reset", () => form("reset"));
     for (const b of $("main").querySelectorAll("[data-cert]")) b.addEventListener("click", () => saveCert(st.certs[+b.dataset.cert]));
   }
 
-  const field = (id, label, extra = "") =>
-    `<label class="field"><span>${label}</span><input id="${id}" type="password" autocomplete="off" maxlength="8" ${extra}></label>`;
+  // the PIN and PUK: 6 to 8 characters (the card pads both to 8)
+  const pin = (name, label, more = {}) => ({ name, label, type: "password", max: 8, ...more });
+  const puk = (name, label, more = {}) => ({ name, label, type: "password", max: 8, ...more });
 
-  const SHEETS = {
+  const FORMS = {
     pin: () => ({
-      title: "Change PIN",
-      body: `${field("old", "Current PIN")}<div class="two">${field("new", "New PIN")}${field("again", "New PIN again")}</div>`,
-      go: "Change",
+      spec: { title: "Change PIN", submit: "Change",
+        fields: [pin("old", "Current PIN"), pin("new", "New PIN", { min: 6, half: true }), pin("again", "New PIN again", { half: true })] },
       run: async (v) => (same(v), await C.changePin(send, v.old, v.new)),
     }),
     puk: () => ({
-      title: "Change PUK",
-      body: `${field("old", "Current PUK")}<div class="two">${field("new", "New PUK")}${field("again", "New PUK again")}</div>`,
-      go: "Change",
+      spec: { title: "Change PUK", submit: "Change",
+        fields: [puk("old", "Current PUK"), puk("new", "New PUK", { min: 6, half: true }), puk("again", "New PUK again", { half: true })] },
       run: async (v) => (same(v), await C.changePuk(send, v.old, v.new)),
     }),
     unblock: () => ({
-      title: "Unblock PIN",
-      body: `${field("puk", "PUK")}<div class="two">${field("new", "New PIN")}${field("again", "New PIN again")}</div>`,
-      go: "Unblock",
+      spec: { title: "Unblock PIN", submit: "Unblock",
+        fields: [puk("puk", "PUK"), pin("new", "New PIN", { min: 6, half: true }), pin("again", "New PIN again", { half: true })] },
       run: async (v) => (same(v), await C.unblock(send, v.puk, v.new)),
     }),
     reset: () => ({
-      title: "Reset card",
-      warn: "The keys are gone for good: ssh logins and anything else that uses them stop working. The PIN is 123456 and the PUK 12345678 again.",
-      body: "",
-      go: "Reset",
-      danger: true,
+      spec: { title: "Reset card", submit: "Reset", danger: true, fields: [],
+        warn: "The keys are gone for good: ssh logins and anything else that uses them stop working. The PIN is 123456 and the PUK 12345678 again." },
       run: async () => await C.reset(send),
     }),
   };
@@ -282,36 +278,57 @@
     if (v.new !== v.again) throw new Error("The new ones don't match");
   }
 
-  function close() {
-    $("sheet").hidden = true;
-    $("sheet").innerHTML = "";
+  function form(kind) {
+    const f = FORMS[kind]();
+    ask(f.spec, async (v) => {
+      try {
+        return await f.run(v);
+      } finally {
+        load();
+      }
+    });
   }
 
-  function sheet(kind) {
-    const s = SHEETS[kind]();
+  // Tiffin's dialog for a form (tiffin.form); in an older Tiffin, the same form here in the page.
+  function ask(spec, run) {
+    if (tiffin.form) return tiffin.form(spec, run).catch(error);
     const el = $("sheet");
+    const close = () => ((el.hidden = true), (el.innerHTML = ""));
+    const input = (f) => `<label class="field"><span>${esc(f.label)}</span><input id="f-${f.name}" type="${f.type === "password" ? "password" : "text"}"
+      value="${esc(f.value || "")}" maxlength="${f.max || 256}" autocomplete="off" ${f.type === "email" ? 'inputmode="email"' : ""}></label>`;
+    let html = "";
+    for (let i = 0; i < spec.fields.length; i++) {
+      const f = spec.fields[i];
+      const g = spec.fields[i + 1];
+      if (f.half && g && g.half) (html += `<div class="two">${input(f)}${input(g)}</div>`), i++;
+      else html += input(f);
+    }
     el.hidden = false;
-    el.innerHTML = `<h2>${s.title}</h2>${s.warn ? `<div class="callout warn">${s.warn}</div>` : ""}${s.body}
-      <p class="err" id="sheet-error" hidden></p>
+    el.innerHTML = `<h2>${esc(spec.title)}</h2>${spec.warn ? `<div class="callout warn">${esc(spec.warn)}</div>` : ""}${html}
+      ${spec.note ? `<p class="muted small">${esc(spec.note)}</p>` : ""}<p class="err" id="sheet-error" hidden></p>
       <div class="tf-actions"><button class="btn" id="cancel">Cancel</button>
-        <button class="btn ${s.danger ? "danger" : "primary"}" id="go">${s.go}</button></div>`;
+        <button class="btn ${spec.danger ? "danger" : "primary"}" id="go">${esc(spec.submit)}</button></div>`;
     el.querySelector("input")?.focus();
     $("cancel").onclick = close;
     el.onkeydown = (e) => e.key === "Enter" && e.target.tagName === "INPUT" && $("go").click();
     $("go").onclick = async () => {
-      const v = Object.fromEntries([...el.querySelectorAll("input")].map((i) => [i.id, i.value]));
-      const go = $("go");
-      go.disabled = true;
+      const v = Object.fromEntries(spec.fields.map((f) => [f.name, f.type === "password" ? $(`f-${f.name}`).value : $(`f-${f.name}`).value.trim()]));
+      $("go").disabled = true;
       $("sheet-error").hidden = true;
       try {
-        await s.run(v);
-        close();
-        load();
+        const empty = spec.fields.find((f) => !f.optional && !v[f.name]);
+        if (empty) throw new Error(`${empty.label}: fill this in`);
+        const r = await run(v);
+        if (!r) return close();
+        el.innerHTML = `<h2>${esc(r.title)}</h2>${r.text ? `<p class="muted small">${esc(r.text)}</p>` : ""}
+          <ol class="steps">${r.code.map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ol>
+          <div class="tf-actions">${r.copy ? `<button class="btn" id="copykey">${esc(r.copy.label)}</button>` : ""}<button class="btn primary" id="close">Done</button></div>`;
+        if (r.copy) $("copykey").onclick = () => tiffin.copy(r.copy.text);
+        $("close").onclick = close;
       } catch (e) {
         $("sheet-error").hidden = false;
         $("sheet-error").textContent = e.message || String(e);
-        go.disabled = false;
-        load();
+        if ($("go")) $("go").disabled = false;
       }
     };
   }

@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-openpgp"
-version = "1.1.0"
+version = "1.1.1"
 description = "An OpenPGP card for GnuPG: Ed25519 and Curve25519 keys made on the device, each use after a touch"
 edition.workspace = true
 license.workspace = true

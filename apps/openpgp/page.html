@@ -402,72 +402,61 @@
         </div>
       </section>`;
     const on = (id, f) => $(id)?.addEventListener("click", f);
-    on("make", () => sheet(has ? "renew" : "make"));
-    on("export", () => sheet("export"));
+    on("make", () => form(has ? "renew" : "make"));
+    on("export", () => form("export"));
     on("ssh", copySsh);
-    on("pin", () => sheet("pin"));
-    on("admin", () => sheet("admin"));
-    on("unblock", () => sheet("unblock"));
-    on("holder", () => sheet("holder"));
-    on("reset", () => sheet("reset"));
+    on("pin", () => form("pin"));
+    on("admin", () => form("admin"));
+    on("unblock", () => form("unblock"));
+    on("holder", () => form("holder"));
+    on("reset", () => form("reset"));
   }
 
-  const field = (id, label, type = "password", value = "", extra = "") =>
-    `<label class="field"><span>${label}</span><input id="${id}" type="${type}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
-  const SIGN_HINT = `<p class="muted small">Then touch PB1 three times, or hold it for 2 seconds once, to sign your public key.</p>`;
+  const SIGN_NOTE = "Then touch PB1 three times, or hold it for 2 seconds once, to sign your public key.";
+  const secret = (name, label, more = {}) => ({ name, label, type: "password", max: 127, ...more });
+  const person = () => [
+    { name: "name", label: "Name", value: st.name, max: 39, half: true },
+    { name: "email", label: "Email", type: "email", value: st.email, max: 80, optional: true, half: true },
+  ];
 
-  const SHEETS = {
+  const FORMS = {
     make: () => ({
-      title: "Make keys",
-      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "text", st.email, 'inputmode="email"')}</div>
-             <div class="two">${field("admin", "Admin PIN")}${field("pin", "PIN")}</div>${SIGN_HINT}`,
-      go: "Make keys",
+      spec: { title: "Make keys", fields: [...person(), secret("admin", "Admin PIN", { half: true }), secret("pin", "PIN", { half: true })], note: SIGN_NOTE, submit: "Make keys" },
       run: async (v) => saved(await P.makeKeys(send, { ...v, now: now() })),
     }),
-    renew: () => ({
-      ...SHEETS.make(),
-      title: "New keys",
-      warn: "The old keys stop working on this card. Files encrypted to them can't be opened here any more.",
-      danger: true,
-    }),
+    renew: () => {
+      const f = FORMS.make();
+      return { ...f, spec: { ...f.spec, title: "New keys", submit: "Make new keys", danger: true,
+        warn: "The old keys stop working on this card. Files encrypted to them can't be opened here any more." } };
+    },
     export: () => ({
-      title: "Public key",
-      body: `<div class="two">${field("name", "Name", "text", st.name)}${field("email", "Email", "text", st.email, 'inputmode="email"')}</div>
-             ${field("pin", "PIN")}${SIGN_HINT}`,
-      go: "Make public key",
+      spec: { title: "Public key", fields: [...person(), secret("pin", "PIN")], note: SIGN_NOTE, submit: "Make public key" },
       run: async (v) => saved(await P.exportKey(send, { ...v, now: now() })),
     }),
     pin: () => ({
-      title: "Change PIN",
-      body: `${field("old", "Current PIN")}<div class="two">${field("new", "New PIN", "password", "", 'minlength="6"')}${field("again", "New PIN again")}</div>`,
-      go: "Change",
-      run: async (v) => (same(v), await P.changePin(send, 0x81, v.old, v.new), done("PIN changed")),
+      spec: { title: "Change PIN", submit: "Change",
+        fields: [secret("old", "Current PIN"), secret("new", "New PIN", { min: 6, half: true }), secret("again", "New PIN again", { half: true })] },
+      run: async (v) => (same(v), await P.changePin(send, 0x81, v.old, v.new)),
     }),
     admin: () => ({
-      title: "Change Admin PIN",
-      body: `${field("old", "Current Admin PIN")}<div class="two">${field("new", "New Admin PIN", "password", "", 'minlength="8"')}${field("again", "New Admin PIN again")}</div>`,
-      go: "Change",
-      run: async (v) => (same(v), await P.changePin(send, 0x83, v.old, v.new), done("Admin PIN changed")),
+      spec: { title: "Change Admin PIN", submit: "Change",
+        fields: [secret("old", "Current Admin PIN"), secret("new", "New Admin PIN", { min: 8, half: true }), secret("again", "New Admin PIN again", { half: true })] },
+      run: async (v) => (same(v), await P.changePin(send, 0x83, v.old, v.new)),
     }),
     unblock: () => ({
-      title: "Unblock PIN",
-      body: `${field("admin", "Admin PIN")}<div class="two">${field("new", "New PIN")}${field("again", "New PIN again")}</div>`,
-      go: "Unblock",
-      run: async (v) => (same(v), await P.unblock(send, v.admin, v.new), done("PIN unblocked")),
+      spec: { title: "Unblock PIN", submit: "Unblock",
+        fields: [secret("admin", "Admin PIN"), secret("new", "New PIN", { min: 6, half: true }), secret("again", "New PIN again", { half: true })] },
+      run: async (v) => (same(v), await P.unblock(send, v.admin, v.new)),
     }),
     holder: () => ({
-      title: "Name",
-      body: `<div class="two">${field("name", "Name", "text", st.name, 'maxlength="39"')}${field("email", "Email", "text", st.email, 'inputmode="email"')}</div>${field("admin", "Admin PIN")}`,
-      go: "Save",
-      run: async (v) => (await P.setHolder(send, v.admin, v.name, v.email), done("Saved")),
+      spec: { title: "Name and email", fields: [...person(), secret("admin", "Admin PIN")], submit: "Save" },
+      run: async (v) => await P.setHolder(send, v.admin, v.name, v.email),
     }),
     reset: () => ({
-      title: "Reset card",
-      warn: "The keys are gone for good, and the PINs are 123456 and 12345678 again.",
-      body: st.tries.admin ? field("admin", "Admin PIN") : "",
-      go: "Reset",
-      danger: true,
-      run: async (v) => (await P.reset(send, v.admin || null), done("Card reset")),
+      spec: { title: "Reset card", submit: "Reset", danger: true,
+        warn: "The keys are gone for good, and the PINs are 123456 and 12345678 again.",
+        fields: st.tries.admin ? [secret("admin", "Admin PIN")] : [] },
+      run: async (v) => await P.reset(send, v.admin || null),
     }),
   };
 
@@ -475,58 +464,70 @@
     if (v.new !== v.again) throw new Error("The new PINs don't match");
   }
 
-  function done(what) {
-    close();
-    load();
-    return what;
-  }
-
+  /** The public key: saved as a file, or copied in an older Tiffin, then how to use it. */
   async function saved({ keys, block }) {
-    const id = keys[0].fingerprint.slice(-16);
-    const file = `openpgp-${id}.asc`;
+    const file = `openpgp-${keys[0].fingerprint.slice(-16)}.asc`;
     if (tiffin.save) await tiffin.save(file, block);
     else await tiffin.copy(block);
-    $("sheet").innerHTML = `
-      <h2>Public key ${tiffin.save ? "saved" : "copied"}</h2>
-      <ol class="steps">
-        <li>Import it: <code>gpg --import ${tiffin.save ? file : "key.asc"}</code></li>
-        <li>Link it to the card: <code>gpg --card-status</code></li>
-      </ol>
-      <div class="tf-actions"><button class="btn" id="copykey">Copy key</button><button class="btn primary" id="close">Done</button></div>`;
-    $("copykey").onclick = () => tiffin.copy(block);
-    $("close").onclick = () => done();
-    load();
+    return {
+      title: tiffin.save ? "Public key saved" : "Public key copied",
+      text: "Import it, then link it to the card:",
+      code: [`gpg --import ${tiffin.save ? file : "key.asc"}`, "gpg --card-status"],
+      copy: block.length <= 4096 ? { label: "Copy key", text: block } : undefined,
+    };
   }
 
-  function close() {
-    $("sheet").hidden = true;
-    $("sheet").innerHTML = "";
+  function form(kind) {
+    const f = FORMS[kind]();
+    ask(f.spec, async (v) => {
+      try {
+        return await f.run(v);
+      } finally {
+        load();
+      }
+    });
   }
 
-  function sheet(kind) {
-    const s = SHEETS[kind]();
+  // Tiffin's dialog for a form (tiffin.form); in an older Tiffin, the same form here in the page.
+  function ask(spec, run) {
+    if (tiffin.form) return tiffin.form(spec, run).catch(error);
     const el = $("sheet");
+    const close = () => ((el.hidden = true), (el.innerHTML = ""));
+    const input = (f) => `<label class="field"><span>${esc(f.label)}</span><input id="f-${f.name}" type="${f.type === "password" ? "password" : "text"}"
+      value="${esc(f.value || "")}" maxlength="${f.max || 256}" autocomplete="off" ${f.type === "email" ? 'inputmode="email"' : ""}></label>`;
+    let html = "";
+    for (let i = 0; i < spec.fields.length; i++) {
+      const f = spec.fields[i];
+      const g = spec.fields[i + 1];
+      if (f.half && g && g.half) (html += `<div class="two">${input(f)}${input(g)}</div>`), i++;
+      else html += input(f);
+    }
     el.hidden = false;
-    el.innerHTML = `<h2>${s.title}</h2>${s.warn ? `<div class="callout warn">${s.warn}</div>` : ""}${s.body}
-      <p class="err" id="sheet-error" hidden></p>
+    el.innerHTML = `<h2>${esc(spec.title)}</h2>${spec.warn ? `<div class="callout warn">${esc(spec.warn)}</div>` : ""}${html}
+      ${spec.note ? `<p class="muted small">${esc(spec.note)}</p>` : ""}<p class="err" id="sheet-error" hidden></p>
       <div class="tf-actions"><button class="btn" id="cancel">Cancel</button>
-        <button class="btn ${s.danger ? "danger" : "primary"}" id="go">${s.go}</button></div>`;
+        <button class="btn ${spec.danger ? "danger" : "primary"}" id="go">${esc(spec.submit)}</button></div>`;
     el.querySelector("input")?.focus();
     $("cancel").onclick = close;
-    el.onsubmit = (e) => e.preventDefault();
     el.onkeydown = (e) => e.key === "Enter" && e.target.tagName === "INPUT" && $("go").click();
     $("go").onclick = async () => {
-      const v = Object.fromEntries([...el.querySelectorAll("input")].map((i) => [i.id, i.value.trim()]));
-      const go = $("go");
-      go.disabled = true;
+      const v = Object.fromEntries(spec.fields.map((f) => [f.name, f.type === "password" ? $(`f-${f.name}`).value : $(`f-${f.name}`).value.trim()]));
+      $("go").disabled = true;
       $("sheet-error").hidden = true;
       try {
-        await s.run(v);
+        const empty = spec.fields.find((f) => !f.optional && !v[f.name]);
+        if (empty) throw new Error(`${empty.label}: fill this in`);
+        const r = await run(v);
+        if (!r) return close();
+        el.innerHTML = `<h2>${esc(r.title)}</h2>${r.text ? `<p class="muted small">${esc(r.text)}</p>` : ""}
+          <ol class="steps">${r.code.map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ol>
+          <div class="tf-actions">${r.copy ? `<button class="btn" id="copykey">${esc(r.copy.label)}</button>` : ""}<button class="btn primary" id="close">Done</button></div>`;
+        if (r.copy) $("copykey").onclick = () => tiffin.copy(r.copy.text);
+        $("close").onclick = close;
       } catch (e) {
         $("sheet-error").hidden = false;
         $("sheet-error").textContent = e.message || String(e);
-        if (go.isConnected) go.disabled = false;
-        load();
+        if ($("go")) $("go").disabled = false;
       }
     };
   }
