@@ -1,0 +1,21 @@
+[package]
+name = "tiffin-leanpq-bench"
+version = "0.1.0"
+description = "Where the PQ Account's signing time goes, on the device: development only"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-leanpq-core = { path = "../../libs/tiffin-leanpq-core", features = ["bench"] }
+log.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.leanpq.bench"
+title = "PQ Account benchmark"
+developer = "akuti"
+about = "A test app that times leanSPHINCS signatures with a fixed test key."
+permissions = ["usb-frames"]
+ram = "360K"

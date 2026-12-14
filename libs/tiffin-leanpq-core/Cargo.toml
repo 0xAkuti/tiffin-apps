@@ -11,5 +11,9 @@ description = "leanSPHINCS as ethereum/lean-sphincs specifies it: key generation
 tiffin-leansphincs = { path = "../tiffin-leansphincs" }
 zeroize.workspace = true
 
+[features]
+# timing hooks and a kept height from LEANPQ_KEPT_HEIGHT at build time: apps/leanpq-bench only
+bench = []
+
 [dev-dependencies]
 sha3 = { version = "0.10.8", default-features = false }

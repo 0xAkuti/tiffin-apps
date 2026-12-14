@@ -51,7 +51,12 @@ const LAYERS: [usize; 3] = [5, 5, 20];
 const PROFILE: usize = 10;
 const KEPT_LEAVES: usize = 1 << PROFILE;
 /// The key keeps the nodes above the kept leaves at this height.
+#[cfg(not(feature = "bench"))]
 const KEPT_HEIGHT: usize = 4;
+#[cfg(feature = "bench")]
+const KEPT_HEIGHT: usize = bench::KEPT_HEIGHT;
+/// Leaves made at once when making the key: at least the kept nodes' share.
+const KEYGEN_GROUP: usize = if 1 << KEPT_HEIGHT > 16 { 1 << KEPT_HEIGHT } else { 16 };
 const KEPT_NODES: usize = KEPT_LEAVES >> KEPT_HEIGHT;
 const SURROGATES: usize = LAYERS[2] - PROFILE;
 /// One-time keys made at once: a lower tree's.
@@ -63,6 +68,75 @@ const TAG: &[u8] = b"leanSPHINCS";
 const FRAME: &[u8; 20] = b"\x00\x12leanSPHINCS:160-v1";
 
 const fn layer_len(height: usize) -> usize { 4 + V * N + height * N }
+
+/// Where a signature's time goes, for apps/leanpq-bench: [`set_mark`](bench::set_mark) hears each phase as it
+/// starts.
+#[cfg(feature = "bench")]
+pub mod bench {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    pub const RANDOMIZER: u8 = 0;
+    pub const FORS_SECRETS: u8 = 1;
+    pub const FORS_TREES: u8 = 2;
+    pub const COUNTER: u8 = 3;
+    /// The one-time keys of the two lower layers: secrets, chains, public keys.
+    pub const LOW_SECRETS: u8 = 4;
+    pub const LOW_CHAINS: u8 = 5;
+    pub const LOW_PUBLIC: u8 = 6;
+    pub const MERKLE: u8 = 7;
+    /// The top layer's (the leaves under a kept node, made again).
+    pub const TOP_SECRETS: u8 = 8;
+    pub const TOP_CHAINS: u8 = 9;
+    pub const TOP_PUBLIC: u8 = 10;
+    pub const END: u8 = 11;
+    pub const PHASES: usize = 12;
+
+    const fn parse(s: &str) -> usize {
+        let b = s.as_bytes();
+        let mut i = 0;
+        let mut n = 0;
+        while i < b.len() {
+            n = n * 10 + (b[i] - b'0') as usize;
+            i += 1;
+        }
+        n
+    }
+
+    /// The kept height this build has (`LEANPQ_KEPT_HEIGHT`, 0 to 4; 4 is the app's).
+    pub const KEPT_HEIGHT: usize = match option_env!("LEANPQ_KEPT_HEIGHT") {
+        Some(s) => parse(s),
+        None => 4,
+    };
+    const _: () = assert!(KEPT_HEIGHT <= 4);
+
+    static MARK: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn set_mark(f: fn(u8)) { MARK.store(f as usize, Ordering::Relaxed) }
+
+    pub(crate) fn mark(phase: u8) {
+        let f = MARK.load(Ordering::Relaxed);
+        if f != 0 {
+            // safety: only ever a fn(u8), from set_mark
+            unsafe { core::mem::transmute::<usize, fn(u8)>(f)(phase) }
+        }
+    }
+}
+
+#[cfg(feature = "bench")]
+use bench::mark;
+#[cfg(not(feature = "bench"))]
+#[inline(always)]
+fn mark(_: u8) {}
+
+/// Phase numbers, as [`bench`] has them.
+const P_RANDOMIZER: u8 = 0;
+const P_FORS_SECRETS: u8 = 1;
+const P_FORS_TREES: u8 = 2;
+const P_COUNTER: u8 = 3;
+const P_LOW: u8 = 4;
+const P_MERKLE: u8 = 7;
+const P_TOP: u8 = 8;
+const P_END: u8 = 11;
 
 // address types
 const CHAIN: u8 = 0;
@@ -346,11 +420,13 @@ impl SecretKey {
     /// Makes the key of `seed` ([`KEYGEN_WORK`]).
     pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, scratch: &mut Scratch, progress: Progress) -> Option<Self> {
         let mut key = Self::expand(seed);
-        let mut part = [[0u8; N]; 1 << KEPT_HEIGHT];
-        for j in 0..KEPT_NODES {
-            let first = (j << KEPT_HEIGHT) as u32;
+        let mut part = [[0u8; N]; KEYGEN_GROUP];
+        let per = KEYGEN_GROUP >> KEPT_HEIGHT;
+        for j in 0..KEPT_LEAVES / KEYGEN_GROUP {
+            let first = (j * KEYGEN_GROUP) as u32;
             key.wots_leaves(k, &mut scratch.chains, 2, 0, first, &mut part, None, progress)?;
-            key.kept[j] = key.merkle(k, &mut part, |z, i| top(z, (first >> z) + i), None, &mut []);
+            key.levels(k, &mut part, |z, i| top(z, (first >> z) + i), KEPT_HEIGHT as u32, None, &mut []);
+            key.kept[j * per..][..per].copy_from_slice(&part[..per]);
         }
         key.root = key.top_root(k);
         Some(key)
@@ -411,6 +487,8 @@ impl SecretKey {
         let g = out.len();
         let (p, seed) = (&self.p, &self.seed[..]);
         let v = &mut chains[..g * V];
+        let phase = if layer == 2 { P_TOP } else { P_LOW };
+        mark(phase);
         batch(
             k,
             g,
@@ -433,6 +511,7 @@ impl SecretKey {
             }
         };
         capture(v, 0);
+        mark(phase + 1);
         for j in 0..W - 1 {
             batch(
                 k,
@@ -453,6 +532,7 @@ impl SecretKey {
                 return None;
             }
         }
+        mark(phase + 2);
         for (l, o) in out.iter_mut().enumerate() {
             *o = th(p, Adrs::new(layer, tree, WOTS_PK, first + l as u32), v[l * V..][..V].as_flattened());
         }
@@ -470,8 +550,22 @@ impl SecretKey {
         open: Option<u32>,
         path: &mut [Node],
     ) -> Node {
+        self.levels(k, nodes, adrs, nodes.len().trailing_zeros(), open, path);
+        nodes[0]
+    }
+
+    /// The tree over `nodes` up to height `upto`, in place: its nodes there are then at the start of `nodes`.
+    fn levels(
+        &self,
+        k: &mut dyn Keccak,
+        nodes: &mut [Node],
+        adrs: impl Fn(u32, u32) -> Adrs,
+        upto: u32,
+        open: Option<u32>,
+        path: &mut [Node],
+    ) {
         let p = &self.p;
-        for z in 1..=nodes.len().trailing_zeros() {
+        for z in 1..=upto {
             if let Some(o) = open {
                 path[z as usize - 1] = nodes[((o >> (z - 1)) ^ 1) as usize];
             }
@@ -487,7 +581,6 @@ impl SecretKey {
                 |v, i, _, h| v[i].copy_from_slice(h),
             );
         }
-        nodes[0]
     }
 
     /// Opens the FORS trees under bottom leaf (`tree`, `leaf`) into `sig`: the FORS public key. `nodes`: room
@@ -508,7 +601,9 @@ impl SecretKey {
         let mut roots = [[0u8; N]; K];
         for (c, (root, out)) in roots.iter_mut().zip(sig.chunks_exact_mut((A + 1) * N)).enumerate() {
             let first = (c << A) as u32;
+            mark(P_FORS_SECRETS);
             shake256(&[p, &Adrs::new(0, tree, FORS_PRF, leaf).at(0, first).bytes(), &self.seed[..]], nodes.as_flattened_mut());
+            mark(P_FORS_TREES);
             let s = indices[c];
             out[..N].copy_from_slice(&nodes[s as usize]);
             batch(
@@ -610,6 +705,7 @@ impl SecretKey {
         scratch: &mut Scratch,
         progress: Progress,
     ) -> Option<()> {
+        mark(P_RANDOMIZER);
         let (r, index, indices) = self.randomizer(k, msg, progress)?;
         sig[..N].copy_from_slice(&r);
         let Scratch { chains, nodes } = scratch;
@@ -618,6 +714,7 @@ impl SecretKey {
         let mut at = N + FORS_LEN;
         for (layer, &h) in LAYERS.iter().enumerate() {
             let (tree, leaf) = position(index, layer);
+            mark(P_COUNTER);
             let (c, x) = self.counter(k, layer, tree, leaf, &m, progress)?;
             let mut y = [[0u8; N]; V];
             let mut path = [[0u8; N]; LAYERS[2]];
@@ -625,12 +722,14 @@ impl SecretKey {
             if h == GROUP.trailing_zeros() as usize {
                 let mut leaves = [[0u8; N]; GROUP];
                 self.wots_leaves(k, chains, layer, tree, 0, &mut leaves, Some((leaf, &x, &mut y)), progress)?;
+                mark(P_MERKLE);
                 m = self.merkle(k, &mut leaves, adrs, Some(leaf), &mut path[..h]);
             } else {
                 // the top tree, its leaf being a kept one: the leaves under its kept node, then the kept nodes
                 let (part, first) = (leaf >> KEPT_HEIGHT, leaf >> KEPT_HEIGHT << KEPT_HEIGHT);
                 let mut low = [[0u8; N]; 1 << KEPT_HEIGHT];
                 self.wots_leaves(k, chains, layer, tree, first, &mut low, Some((leaf, &x, &mut y)), progress)?;
+                mark(P_MERKLE);
                 let made = self.merkle(k, &mut low, |z, i| top(z, (first >> z) + i), Some(leaf - first), &mut path[..KEPT_HEIGHT]);
                 let mut kept = self.kept;
                 let below = self.merkle(k, &mut kept, |z, i| top(z + KEPT_HEIGHT as u32, i), Some(part), &mut path[KEPT_HEIGHT..PROFILE]);
@@ -643,6 +742,7 @@ impl SecretKey {
             y.zeroize();
             at += layer_len(h);
         }
+        mark(P_END);
         Some(())
     }
 }

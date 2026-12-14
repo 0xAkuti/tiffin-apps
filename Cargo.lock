@@ -1018,6 +1018,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiffin-leanpq-bench"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-leanpq-core",
+]
+
+[[package]]
 name = "tiffin-leanpq-core"
 version = "0.1.0"
 dependencies = [
