@@ -206,8 +206,8 @@ fn load(s: &mut State, b: &[u8; BLOCK]) {
 }
 
 fn store(s: &State, out: &mut [u8]) {
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = (s[i / 8] >> (8 * (i % 8))) as u8;
+    for (l, o) in s.iter().zip(out.chunks_mut(8)) {
+        o.copy_from_slice(&l.to_le_bytes()[..o.len()]);
     }
 }
 
@@ -289,15 +289,21 @@ fn batch<D: ?Sized>(
 ) {
     debug_assert!(len < BLOCK);
     let mut buf = [0u8; BLOCK];
+    // the input's lanes, with the suffix; the rest of the block is zero but for its last bit
+    let used = (len + 1).div_ceil(8);
+    buf[len] = suffix;
+    let mut got = [0u8; BLOCK];
     let mut start = 0;
     while start < n {
         let m = k.states().len().min(n - start);
         for (j, s) in k.states()[..m].iter_mut().enumerate() {
-            buf.fill(0);
+            // `input` writes all of its `len` bytes
             input(data, start + j, &mut buf[..len]);
-            buf[len] ^= suffix;
-            buf[BLOCK - 1] ^= 0x80;
-            load(s, &buf);
+            for (l, c) in s[..used].iter_mut().zip(buf.chunks_exact(8)) {
+                *l = u64::from_le_bytes(c.try_into().unwrap());
+            }
+            s[used..].fill(0);
+            s[RATE - 1] ^= LAST;
         }
         let mut done = 0;
         while done < out {
@@ -305,8 +311,8 @@ fn batch<D: ?Sized>(
             let lanes = if done + now < out { 25 } else { now.div_ceil(8) };
             k.permute(m, lanes);
             for (j, s) in k.states()[..m].iter().enumerate() {
-                store(s, &mut buf[..now]);
-                output(data, start + j, done, &buf[..now]);
+                store(s, &mut got[..now]);
+                output(data, start + j, done, &got[..now]);
             }
             done += now;
         }
@@ -314,6 +320,7 @@ fn batch<D: ?Sized>(
     }
     // they may be secret
     buf.zeroize();
+    got.zeroize();
     let used = k.states().len().min(n);
     k.states()[..used].as_flattened_mut().zeroize();
 }
