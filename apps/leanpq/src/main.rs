@@ -13,8 +13,7 @@
 //! in the app's data.
 //!
 //! A key may sign at most 130,687 times (`LIMIT`, every request counted). The count is kept in app data,
-//! reserved ahead in blocks so that not every signature writes it; after a restart the whole reserved
-//! block counts as used.
+//! written before each request goes on.
 //!
 //! Frames (USB router, app id `io.github.0xakuti.tiffin.leanpq`): op u8 and data in, status u8 and data out.
 //!
@@ -71,9 +70,8 @@ const CACHE_RECORD: u16 = 1;
 const RECORD_LEN: usize = 432;
 /// The public key the kept nodes give.
 const PUBLIC_RECORD: u16 = 8;
-/// Signatures reserved: those up to this count may be made without a write.
+/// Signatures asked for, u32le.
 const COUNT_RECORD: u16 = 9;
-const RESERVE: u32 = 64;
 
 const PURPOSE: &str = "leanpq";
 /// The point the seed's agreement is made with: SHA-256 of "tiffin.leanpq.seed-point.v1", top bit
@@ -97,13 +95,12 @@ struct Shared {
     public: [u8; PUBLIC_LEN],
     ms: u32,
     job: Option<Job>,
-    /// Signatures asked for, and reserved in app data.
+    /// Signatures asked for, as kept in app data.
     used: u32,
-    reserved: u32,
 }
 
 static STATE: Mutex<Shared> =
-    Mutex::new(Shared { stage: NO_SEED, public: [0; PUBLIC_LEN], ms: 0, job: None, used: 0, reserved: 0 });
+    Mutex::new(Shared { stage: NO_SEED, public: [0; PUBLIC_LEN], ms: 0, job: None, used: 0 });
 
 /// A signature for the worker to make.
 struct Work {
@@ -194,7 +191,7 @@ fn make_key(app: &App, seed: &[u8; SEED_LEN], chip: &mut Chip, scratch: &mut Scr
     Some(key)
 }
 
-/// The count of signatures, as kept: all those reserved count as used.
+/// The count of signatures, as kept.
 fn read_count(app: &App) -> u32 {
     match app.data_read(COUNT_RECORD) {
         Ok(Some(r)) if r.len() == 4 => u32::from_le_bytes(r[..4].try_into().unwrap()),
@@ -223,7 +220,7 @@ fn worker(app: &'static App, jobs: Receiver<Work>) {
     };
     {
         let mut s = show(&key);
-        (s.used, s.reserved) = (used, used);
+        s.used = used;
         s.stage = READY;
     }
     while let Ok(Work { id, msg }) = jobs.recv() {
@@ -285,21 +282,18 @@ fn drop_job() {
     s.stage = READY;
 }
 
-/// Counts a signature, reserving more in app data when needed. `false`: the key may sign no more, or the
+/// Counts a signature in app data, before anything is signed. `false`: the key may sign no more, or the
 /// count couldn't be kept.
 fn count(app: &App, s: &mut Shared) -> bool {
     if s.used >= LIMIT {
         return false;
     }
-    if s.used >= s.reserved {
-        let reserved = (s.used + RESERVE).min(LIMIT);
-        if let Err(e) = app.data_write(COUNT_RECORD, &reserved.to_le_bytes()) {
-            log::error!("the count of signatures can't be kept: {:?}", e);
-            return false;
-        }
-        s.reserved = reserved;
+    let used = s.used + 1;
+    if let Err(e) = app.data_write(COUNT_RECORD, &used.to_le_bytes()) {
+        log::error!("the count of signatures can't be kept: {:?}", e);
+        return false;
     }
-    s.used += 1;
+    s.used = used;
     true
 }
 
