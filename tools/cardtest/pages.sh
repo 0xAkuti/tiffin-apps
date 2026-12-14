@@ -49,3 +49,16 @@ export SSH_AUTH_SOCK=$(gpgconf --list-dirs agent-ssh-socket)
 ssh-add -L > agent.pub 2> ssh.log || { cat ssh.log; fail "ssh-add"; }
 [ "$(cut -d' ' -f1,2 /work/openpgp-ssh.pub)" = "$(grep cardno agent.pub | cut -d' ' -f1,2)" ] || { cat agent.pub /work/openpgp-ssh.pub; fail "the page's ssh key is gpg-agent's"; }
 pass "the page's ssh key"
+
+# the PIV page's PIN, certificate and ssh key are OpenSC's (with GnuPG's scdaemon off the reader)
+gpgconf --kill all
+MOD=/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so
+for _ in $(seq 50); do opensc-tool -n > name 2>&1 && grep -q "Personal Identity Verification" name && break; sleep 0.2; done
+pkcs15-tool --read-certificate 01 > auth.pem 2> err || { cat err; fail "read the authentication certificate"; }
+cmp -s <(openssl x509 -in auth.pem -outform der) <(openssl x509 -in /work/piv-9a.pem -outform der) || fail "the page's certificate is OpenSC's"
+ssh-keygen -D $MOD 2> err | head -1 | cut -d' ' -f1,2 > opensc.pub
+[ "$(cut -d' ' -f1,2 /work/piv-ssh.pub)" = "$(cat opensc.pub)" ] || { cat opensc.pub /work/piv-ssh.pub; fail "the page's ssh key is OpenSC's"; }
+echo "hello" | openssl dgst -sha256 -binary > m.sha256
+pkcs11-tool --module $MOD --login --pin 123456 --id 01 --sign -m ECDSA -i m.sha256 -o x > err 2>&1 && fail "the old PIN signs"
+pkcs11-tool --module $MOD --login --pin 654321 --id 01 --sign -m ECDSA -i m.sha256 -o x > err 2>&1 || { cat err; fail "the page's new PIN signs"; }
+pass "the PIV page's PIN, certificate and ssh key"

@@ -24,8 +24,8 @@ function pageScript(app, id) {
 }
 
 /** tiffin-vicc on stdin and stdout: a send(command) as the page's. */
-function card() {
-  const p = spawn(vicc, ["--stdio"], { env: { ...process.env, TIFFIN_VICC_RECORDS: join(out, "records") }, stdio: ["pipe", "pipe", "inherit"] });
+function card(records = join(out, "records")) {
+  const p = spawn(vicc, ["--stdio"], { env: { ...process.env, TIFFIN_VICC_RECORDS: records }, stdio: ["pipe", "pipe", "inherit"] });
   let buf = Buffer.alloc(0);
   let waiting = null;
   p.stdout.on("data", (d) => {
@@ -82,4 +82,40 @@ async function rejects(p, message) {
   writeFileSync(join(out, "openpgp.fpr"), made.keys.map((k) => k.fingerprint).join("\n") + "\n");
   c.close();
   console.log("PASS openpgp page: PINs, keys, public key");
+}
+
+// --- PIV card
+{
+  const C = pageScript("piv", "piv");
+  const c = card();
+  let st = await C.status(c.send);
+  assert.equal(st.tries, 3);
+  assert.equal(st.certs.length, 3);
+  await rejects(C.changePin(c.send, "000000", "654321"), /Wrong PIN, 2 tries left/);
+  await rejects(C.changePin(c.send, "123456", "12345"), /6 to 8 characters/);
+  await C.changePin(c.send, "123456", "654321");
+  await C.changePuk(c.send, "12345678", "87654321");
+  // a blocked PIN, unblocked with the PUK
+  for (let i = 0; i < 3; i++) await C.changePin(c.send, "999999", "111111").catch(() => {});
+  assert.equal(await C.pinTries(c.send), 0);
+  await rejects(C.unblock(c.send, "00000000", "654321"), /Wrong PUK, 2 tries left/);
+  await C.unblock(c.send, "87654321", "654321");
+  assert.equal(await C.pinTries(c.send), 3);
+  st = await C.status(c.send);
+  writeFileSync(join(out, "piv-9a.pem"), C.pem(st.certs[0].der));
+  writeFileSync(join(out, "piv-ssh.pub"), C.sshKey(C.publicKey(st.certs[0].der), "piv") + "\n");
+  c.close();
+
+  // a reset, on a card of its own: new keys, the default PIN and PUK
+  const r = card(join(out, "reset"));
+  const before = await C.status(r.send);
+  await C.changePin(r.send, "123456", "654321");
+  await C.reset(r.send);
+  const after = await C.status(r.send);
+  assert.notEqual(after.certs[0].id, before.certs[0].id);
+  assert.equal(after.tries, 3);
+  await C.changePin(r.send, "123456", "135791");
+  await C.changePuk(r.send, "12345678", "24680246");
+  r.close();
+  console.log("PASS piv page: PINs, PUK, unblock, reset, certificates");
 }
