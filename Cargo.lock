@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-media"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-mouse"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "tiffin-typer"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "log",
  "tiffin-app",
