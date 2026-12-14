@@ -11,6 +11,7 @@ repository is also the example of how an app repository is laid out.
 | [ssh](apps/ssh) | `io.github.0xakuti.tiffin.ssh` | an Ed25519 and a post-quantum (`ssh-mldsa44-ed25519`) SSH key that never leave the device; each signature needs a touch | `tiffin ssh-agent` |
 | [eth](apps/eth) | `io.github.0xakuti.tiffin.eth` | the recovery phrase's Ethereum accounts; wallets use the Dabao as a Ledger | MetaMask, Rabby, Foundry; `tiffin eth accounts` |
 | [ethpq](apps/ethpq) | `io.github.0xakuti.tiffin.ethpq` | a post-quantum key for an Ethereum smart account (leanSPHINCS, EIP-8141); each signature needs a touch | `tiffin ethpq` |
+| [leanpq](apps/leanpq) | `io.github.0xakuti.tiffin.leanpq` | PQ Account: a post-quantum key for an Ethereum smart account, leanSPHINCS as [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs) specifies it; each signature needs a touch | `tiffin leanpq`, the web app |
 | [nostr](apps/nostr) | `io.github.0xakuti.tiffin.nostr` | the recovery phrase's Nostr key (NIP-06): signs events and does NIP-44 with a touch | the web app's remote signer, `tiffin nostr` |
 | [passwords](apps/passwords) | `io.github.0xakuti.tiffin.passwords` | logins kept on the device; passwords made by its TRNG, each shown after a touch | the web app, `tiffin pass ...` (declared commands) |
 | [dice](apps/dice) | `io.github.0xakuti.tiffin.dice` | dice from the TRNG, each roll signed so nobody can fake one | the web app, `tiffin dice roll` |

@@ -1008,6 +1008,16 @@ name = "tiffin-iso7816"
 version = "0.1.0"
 
 [[package]]
+name = "tiffin-leanpq"
+version = "1.0.0"
+dependencies = [
+ "log",
+ "tiffin-app",
+ "tiffin-leanpq-core",
+ "zeroize",
+]
+
+[[package]]
 name = "tiffin-leanpq-core"
 version = "0.1.0"
 dependencies = [

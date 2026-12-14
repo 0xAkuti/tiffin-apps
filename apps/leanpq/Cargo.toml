@@ -1,0 +1,22 @@
+[package]
+name = "tiffin-leanpq"
+version = "1.0.0"
+description = "A post-quantum key for an Ethereum smart account: leanSPHINCS signatures (ethereum/lean-sphincs), each with a touch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tiffin-app.workspace = true
+tiffin-leanpq-core = { path = "../../libs/tiffin-leanpq-core" }
+log.workspace = true
+zeroize.workspace = true
+
+[package.metadata.tiffin]
+id = "io.github.0xakuti.tiffin.leanpq"
+title = "PQ Account"
+developer = "akuti"
+about = "A post-quantum Ethereum account. It signs with hashes only, with a touch each time. For test networks."
+permissions = ["keys", "storage", "usb-frames", "user-presence"]
+ram = "240K"
