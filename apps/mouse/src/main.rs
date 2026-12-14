@@ -4,7 +4,8 @@
 //! awake 60` moves the pointer one pixel and back every few seconds for an hour, so the
 //! computer doesn't sleep. Each starts with a touch of PB1. The firmware refuses moves without
 //! a touch in the last 10 seconds (or a move in the last 10 seconds), so keeping awake keeps
-//! going on its own until it ends, `tiffin mouse stop`, or `tiffin lock`.
+//! going on its own until it ends, `tiffin mouse stop`, or `tiffin lock`. `[4]` says how many
+//! seconds are left, for the app's page.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -88,6 +89,11 @@ fn awake(app: &App, start: Instant) -> ! {
 }
 
 fn handle(app: &App, request: &[u8], start: Instant) -> Vec<u8> {
+    // how long it keeps the computer awake still, in seconds (the app's page counts down)
+    if request == [4] {
+        let left = AWAKE_UNTIL.load(Ordering::Relaxed).saturating_sub(start.elapsed().as_secs() as u32);
+        return [&[0][..], &left.to_le_bytes()].concat();
+    }
     let r = match *request {
         [1, shape, a, b] => match Shape::from_u8(shape) {
             Some(s) => draw(app, s, u16::from_le_bytes([a, b])),
