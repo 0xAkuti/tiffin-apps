@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-typer"
-version = "1.0.0"
+version = "1.0.1"
 description = "A keyboard: types text or a fresh random password into the computer after a touch"
 edition.workspace = true
 license.workspace = true
@@ -40,9 +40,9 @@ about = "types into the computer from the Dabao's keyboard after a touch"
 [[package.metadata.tiffin.cli.commands]]
 name = "type"
 label = "Type text"
-help = "type TEXT where the cursor is, on a US layout (touch the device when asked)"
+help = "type TEXT where the cursor is, on a US layout (touch the device when asked); quote it if it has spaces"
 touch = true
-args = [{ name = "text", type = "text", min = 1, max = 256, many = true, label = "Text" }]
+args = [{ name = "text", type = "text", min = 1, max = 256, label = "Text", placeholder = "Hello from the Dabao" }]
 request = [{ u8 = 1 }, { bytes = "text" }]
 done = "typed"
 
