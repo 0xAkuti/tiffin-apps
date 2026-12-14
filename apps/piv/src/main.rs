@@ -9,11 +9,16 @@
 //!   The device's recovery words bring the keys back.
 //! - Every signature and key agreement waits for a touch of the Dabao. A hold instead of a tap
 //!   opens a 5-minute window for a batch (`tiffin lock` ends it).
+//! - The app's page in the web app reaches the same card through Tiffin's own channel
+//!   (`usb-frames`: `[1, APDU…]` in, the response APDU out), in a session of its own: a PIN
+//!   given there unlocks nothing for the reader, and the other way round.
 //! - PIN, PUK and certificates are sealed records of this app.
+
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 use tiffin_app::App;
-use tiffin_piv_card::{Card, Platform, Use};
+use tiffin_piv_card::{Card, Channel, Platform, Use};
 use zeroize::Zeroizing;
 
 const PURPOSE: &str = "piv";
@@ -27,7 +32,7 @@ const SEED_POINT: [u8; 32] = [
 const TOUCH_MS: u32 = 30_000;
 
 struct Device {
-    app: App,
+    app: &'static App,
     root: Option<Zeroizing<[u8; 32]>>,
 }
 
@@ -84,11 +89,32 @@ impl Platform for Device {
     }
 }
 
+/// A frame with a command APDU for the card: `[OP_APDU, APDU…]`.
+const OP_APDU: u8 = 1;
+/// The frames thread's stack: the card signs and hashes there.
+const STACK: usize = 32 * 1024;
+
+type Shared = Mutex<Card<Device>>;
+
+/// The response APDU to a frame's command, in the frames channel's session; nothing for
+/// anything else.
+fn frame(card: &Shared, request: &[u8]) -> Vec<u8> {
+    match request {
+        [OP_APDU, apdu @ ..] if !apdu.is_empty() => card.lock().unwrap_or_else(|e| e.into_inner()).apdu_on(Channel::Frames, apdu),
+        _ => Vec::new(),
+    }
+}
+
 fn main() -> ! {
-    let app = tiffin_app::init();
-    let mut card = Card::new(Device { app, root: None });
+    let app: &'static App = Box::leak(Box::new(tiffin_app::init()));
+    let card: &'static Shared = Box::leak(Box::new(Mutex::new(Card::new(Device { app, root: None }))));
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || app.serve(move |_, request| frame(card, request)))
+        .map_err(|e| log::warn!("no frames thread: {:?}", e))
+        .ok();
     loop {
-        let apdu = match card.platform.app.apdu_recv(u32::MAX) {
+        let apdu = match app.apdu_recv(u32::MAX) {
             Ok(a) => a,
             Err(e) => {
                 log::warn!("no APDU: {:?}", e);
@@ -96,8 +122,8 @@ fn main() -> ! {
                 continue;
             }
         };
-        let response = card.apdu(apdu.data());
-        if let Err(e) = card.platform.app.apdu_reply(&response) {
+        let response = card.lock().unwrap_or_else(|e| e.into_inner()).apdu(apdu.data());
+        if let Err(e) = app.apdu_reply(&response) {
             log::info!("response not sent: {:?}", e);
         }
     }

@@ -1,0 +1,340 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The PIV card app's page in Tiffin's web app (Tiffin docs/app-pages.md): PIN and PUK, the
+     SSH key and the certificates, and a reset, with no OpenSC. It speaks to the card through
+     Tiffin's own channel ([1, APDU…] in, the response out), in a session of its own: a PIN given
+     here unlocks nothing for other programs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
+<title>PIV card</title>
+<style>
+  .sec { margin-bottom: 18px; }
+  .sec .group-title { margin: 0 4px 8px; }
+  .row-text code { font-size: 0.86rem; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .sheet { display: flex; flex-direction: column; gap: 12px; padding: 18px; margin-bottom: 18px; }
+  .sheet h2 { margin: 0; font-size: 1rem; }
+  .sheet .tf-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 420px) { .two { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field input { width: 100%; }
+  .err { color: var(--danger); margin: 0; }
+  .sk { height: 160px; border-radius: var(--r-lg); background: var(--surface-2); }
+  .hint { margin: 4px 4px 0; }
+</style>
+</head>
+<body>
+<div id="sheet" class="sheet card" hidden></div>
+<div id="error" class="callout danger" hidden></div>
+<div id="main"><div class="sk"></div></div>
+
+<script id="piv">
+// The card parts, with nothing of the page: tests run this as it runs here.
+(() => {
+  const cat = (...parts) => {
+    const out = [];
+    for (const p of parts) for (const b of p) out.push(b);
+    return Uint8Array.from(out);
+  };
+  const u32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const utf8 = (s) => new TextEncoder().encode(s);
+  const b64 = (b) => btoa(String.fromCharCode(...b));
+
+  class CardError extends Error {
+    constructor(message, sw) {
+      super(message);
+      this.sw = sw;
+    }
+  }
+
+  const apdu = (ins, p1, p2, data = []) => cat([0, ins, p1, p2], data.length ? [data.length, ...data] : [], [0]);
+
+  async function transmit(send, command, touch) {
+    let r = await send(command, touch);
+    let data = r.slice(0, -2);
+    let sw = (r[r.length - 2] << 8) | r[r.length - 1];
+    while (sw >> 8 === 0x61) {
+      r = await send(Uint8Array.of(0, 0xc0, 0, 0, sw & 255));
+      data = cat(data, r.slice(0, -2));
+      sw = (r[r.length - 2] << 8) | r[r.length - 1];
+    }
+    return { data, sw };
+  }
+
+  function failure(sw, what) {
+    if (sw >> 4 === 0x63c) return new CardError((sw & 15) ? `Wrong ${what}, ${sw & 15} ${(sw & 15) === 1 ? "try" : "tries"} left` : `${what} blocked`, sw);
+    if (sw === 0x6983) return new CardError(`${what} blocked`, sw);
+    if (sw === 0x6a80) return new CardError(`A ${what} is 6 to 8 characters`, sw);
+    if (sw === 0x6985) return new CardError("Block the PIN and PUK first", sw);
+    return new CardError(`The card said no (${sw.toString(16).toUpperCase()})`, sw);
+  }
+
+  async function ok(send, command, what = "PIN") {
+    const r = await transmit(send, command);
+    if (r.sw !== 0x9000) throw failure(r.sw, what);
+    return r.data;
+  }
+
+  /** A PIN or PUK as the card takes it: 6 to 8 characters, padded with FF. */
+  function padded(pin, what) {
+    const b = utf8(pin);
+    if (b.length < 6 || b.length > 8) throw new CardError(`A ${what} is 6 to 8 characters`);
+    return cat(b, new Array(8 - b.length).fill(0xff));
+  }
+
+  const select = (send) => ok(send, apdu(0xa4, 4, 0, [0xa0, 0x00, 0x00, 0x03, 0x08]));
+
+  /** BER-TLV: the value of the first `tag` in `b` (one level). */
+  function find(b, tag) {
+    let i = 0;
+    while (i < b.length) {
+      const t = b[i++];
+      let n = b[i++];
+      if (n === 0x81) n = b[i++];
+      else if (n === 0x82) {
+        n = (b[i] << 8) | b[i + 1];
+        i += 2;
+      }
+      if (t === tag) return b.slice(i, i + n);
+      i += n;
+    }
+    return null;
+  }
+
+  const SLOTS = [
+    { slot: "9a", object: [0x5f, 0xc1, 0x05], title: "Authentication", use: "ssh and logins" },
+    { slot: "9c", object: [0x5f, 0xc1, 0x0a], title: "Signature", use: "signing documents" },
+    { slot: "9d", object: [0x5f, 0xc1, 0x0b], title: "Key management", use: "encryption" },
+  ];
+
+  /** A slot's certificate (DER): the card makes it the first time it's read. */
+  async function certificate(send, s) {
+    const r = await ok(send, apdu(0xcb, 0x3f, 0xff, [0x5c, 3, ...s.object]));
+    return find(find(r, 0x53) ?? [], 0x70);
+  }
+
+  /** The P-256 public key in a certificate: 04, x, y. */
+  function publicKey(cert) {
+    const oid = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+    for (let i = 0; i < cert.length - oid.length; i++) {
+      if (oid.every((x, j) => cert[i + j] === x)) {
+        const at = i + oid.length;
+        if (cert[at] === 0x03 && cert[at + 1] === 0x42 && cert[at + 2] === 0 && cert[at + 3] === 4) return cert.slice(at + 3, at + 3 + 65);
+      }
+    }
+    throw new CardError("No P-256 key in the certificate");
+  }
+
+  /** PIN tries left: the card says without a PIN. */
+  async function pinTries(send) {
+    const r = await transmit(send, apdu(0x20, 0, 0x80));
+    if (r.sw === 0x9000) return 3;
+    if (r.sw >> 4 === 0x63c) return r.sw & 15;
+    if (r.sw === 0x6983) return 0;
+    throw failure(r.sw, "PIN");
+  }
+
+  async function status(send) {
+    await select(send);
+    const tries = await pinTries(send);
+    const certs = [];
+    for (const s of SLOTS) {
+      const der = await certificate(send, s);
+      const id = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", der))).slice(0, 16);
+      certs.push({ ...s, der, id });
+    }
+    return { tries, certs };
+  }
+
+  const changePin = async (send, old, pin) => ok(send, apdu(0x24, 0, 0x80, cat(padded(old, "PIN"), padded(pin, "PIN"))), "PIN");
+  const changePuk = async (send, old, puk) => ok(send, apdu(0x24, 0, 0x81, cat(padded(old, "PUK"), padded(puk, "PUK"))), "PUK");
+  const unblock = async (send, puk, pin) => ok(send, apdu(0x2c, 0, 0x80, cat(padded(puk, "PUK"), padded(pin, "PIN"))), "PUK");
+
+  /** New keys and certificates, the PIN 123456 and the PUK 12345678 again: the card only resets
+   *  once both are blocked, so this blocks them with wrong ones first. */
+  async function reset(send) {
+    const wrong = () => "~" + [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(36).slice(-1)).join("") + "~~";
+    for (const [ins, ref] of [[0x20, 0x80], [0x2c, 0x80]]) {
+      for (let i = 0; i < 16; i++) {
+        const data = ins === 0x20 ? padded(wrong(), "PIN") : cat(padded(wrong(), "PUK"), padded("123456", "PIN"));
+        const r = await transmit(send, apdu(ins, 0, ref, data));
+        if (r.sw === 0x6983 || r.sw === 0x63c0) break;
+      }
+    }
+    await ok(send, Uint8Array.of(0, 0xfb, 0, 0));
+  }
+
+  function pem(der) {
+    return `-----BEGIN CERTIFICATE-----\n${b64(der).match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
+  }
+
+  /** A P-256 key as a line for authorized_keys. */
+  function sshKey(point, comment) {
+    const str = (b) => cat(u32(b.length), b);
+    const name = utf8("ecdsa-sha2-nistp256");
+    return `ecdsa-sha2-nistp256 ${b64(cat(str(name), str(utf8("nistp256")), str(point)))} ${comment}`;
+  }
+
+  globalThis.piv = { CardError, transmit, status, select, certificate, publicKey, pinTries, changePin, changePuk, unblock, reset, pem, sshKey, SLOTS };
+})();
+</script>
+
+<script>
+(() => {
+  const C = globalThis.piv;
+  const send = (command, touch) => tiffin.request(Uint8Array.of(1, ...command), touch ? { touch } : undefined);
+  const $ = (id) => document.getElementById(id);
+  const tries = (n) => (n === 0 ? "Blocked" : `${n} ${n === 1 ? "try" : "tries"} left`);
+  let st = null;
+
+  function error(e) {
+    $("error").hidden = !e;
+    $("error").textContent = e ? (e.message || String(e)) : "";
+  }
+
+  async function load() {
+    try {
+      st = await C.status(send);
+      error(null);
+    } catch (e) {
+      error(e);
+    }
+    render();
+  }
+
+  function render() {
+    if (!st) return ($("main").innerHTML = "");
+    $("main").innerHTML = `
+      <section class="sec">
+        <h2 class="group-title">Keys</h2>
+        <div class="group">
+          ${st.certs.map((c, i) => `
+            <div class="row"><span class="row-text"><span>${c.title} <span class="faint">${c.slot.toUpperCase()}</span></span>
+              <span class="sub">For ${c.use} · <code>${c.id}</code></span></span>
+              <span class="row-end"><button class="btn sm" data-cert="${i}">Certificate</button></span></div>`).join("")}
+        </div>
+        <div class="actions"><button class="btn primary" id="ssh">Copy SSH key</button></div>
+      </section>
+      <section class="sec">
+        <h2 class="group-title">PINs</h2>
+        <div class="group">
+          <div class="row"><span class="row-text"><span>PIN</span><span class="sub">${tries(st.tries)}</span></span>
+            <span class="row-end">${st.tries ? `<button class="btn sm" id="pin">Change</button>` : `<button class="btn sm" id="unblock">Unblock</button>`}</span></div>
+          <div class="row"><span class="row-text"><span>PUK</span><span class="sub">Unblocks the PIN</span></span>
+            <span class="row-end"><button class="btn sm" id="puk">Change</button></span></div>
+        </div>
+        <p class="faint small hint">A new card's PIN is 123456 and its PUK 12345678. Change both.</p>
+      </section>
+      <section class="sec">
+        <h2 class="group-title">Card</h2>
+        <div class="group">
+          <div class="row"><span class="row-text"><span>Reset card</span><span class="sub">New keys, PIN and PUK</span></span>
+            <span class="row-end"><button class="btn sm danger" id="reset">Reset</button></span></div>
+        </div>
+      </section>`;
+    const on = (id, f) => $(id)?.addEventListener("click", f);
+    on("ssh", copySsh);
+    on("pin", () => sheet("pin"));
+    on("puk", () => sheet("puk"));
+    on("unblock", () => sheet("unblock"));
+    on("reset", () => sheet("reset"));
+    for (const b of $("main").querySelectorAll("[data-cert]")) b.addEventListener("click", () => saveCert(st.certs[+b.dataset.cert]));
+  }
+
+  const field = (id, label, extra = "") =>
+    `<label class="field"><span>${label}</span><input id="${id}" type="password" autocomplete="off" maxlength="8" ${extra}></label>`;
+
+  const SHEETS = {
+    pin: () => ({
+      title: "Change PIN",
+      body: `${field("old", "Current PIN")}<div class="two">${field("new", "New PIN")}${field("again", "New PIN again")}</div>`,
+      go: "Change",
+      run: async (v) => (same(v), await C.changePin(send, v.old, v.new)),
+    }),
+    puk: () => ({
+      title: "Change PUK",
+      body: `${field("old", "Current PUK")}<div class="two">${field("new", "New PUK")}${field("again", "New PUK again")}</div>`,
+      go: "Change",
+      run: async (v) => (same(v), await C.changePuk(send, v.old, v.new)),
+    }),
+    unblock: () => ({
+      title: "Unblock PIN",
+      body: `${field("puk", "PUK")}<div class="two">${field("new", "New PIN")}${field("again", "New PIN again")}</div>`,
+      go: "Unblock",
+      run: async (v) => (same(v), await C.unblock(send, v.puk, v.new)),
+    }),
+    reset: () => ({
+      title: "Reset card",
+      warn: "The keys are gone for good: ssh logins and anything else that uses them stop working. The PIN is 123456 and the PUK 12345678 again.",
+      body: "",
+      go: "Reset",
+      danger: true,
+      run: async () => await C.reset(send),
+    }),
+  };
+
+  function same(v) {
+    if (v.new !== v.again) throw new Error("The new ones don't match");
+  }
+
+  function close() {
+    $("sheet").hidden = true;
+    $("sheet").innerHTML = "";
+  }
+
+  function sheet(kind) {
+    const s = SHEETS[kind]();
+    const el = $("sheet");
+    el.hidden = false;
+    el.innerHTML = `<h2>${s.title}</h2>${s.warn ? `<div class="callout warn">${s.warn}</div>` : ""}${s.body}
+      <p class="err" id="sheet-error" hidden></p>
+      <div class="tf-actions"><button class="btn" id="cancel">Cancel</button>
+        <button class="btn ${s.danger ? "danger" : "primary"}" id="go">${s.go}</button></div>`;
+    el.querySelector("input")?.focus();
+    $("cancel").onclick = close;
+    el.onkeydown = (e) => e.key === "Enter" && e.target.tagName === "INPUT" && $("go").click();
+    $("go").onclick = async () => {
+      const v = Object.fromEntries([...el.querySelectorAll("input")].map((i) => [i.id, i.value]));
+      const go = $("go");
+      go.disabled = true;
+      $("sheet-error").hidden = true;
+      try {
+        await s.run(v);
+        close();
+        load();
+      } catch (e) {
+        $("sheet-error").hidden = false;
+        $("sheet-error").textContent = e.message || String(e);
+        go.disabled = false;
+        load();
+      }
+    };
+  }
+
+  async function saveCert(c) {
+    const text = C.pem(c.der);
+    try {
+      if (tiffin.save) await tiffin.save(`piv-${c.slot}.pem`, text);
+      else await tiffin.copy(text);
+    } catch (e) {
+      error(e);
+    }
+  }
+
+  async function copySsh() {
+    try {
+      await tiffin.copy(C.sshKey(C.publicKey(st.certs[0].der), "piv"));
+    } catch (e) {
+      error(e);
+    }
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>

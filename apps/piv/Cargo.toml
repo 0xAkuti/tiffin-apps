@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-piv"
-version = "1.0.0"
+version = "1.1.0"
 description = "A PIV smart card: P-256 keys and certificates ready for ssh, browsers and logins through OpenSC, each use after a touch"
 edition.workspace = true
 license.workspace = true
@@ -20,8 +20,10 @@ id = "io.github.0xakuti.tiffin.piv"
 title = "PIV card"
 developer = "akuti"
 about = "A PIV smart card for ssh, browsers and logins, with a touch."
-permissions = ["keys", "user-presence", "storage"]
-ram = "96K"
+permissions = ["keys", "user-presence", "storage", "usb-frames"]
+ram = "128K"
+page = "page.html"                # its page in the web app: set up the card (Tiffin docs/app-pages.md)
+page-url = "https://raw.githubusercontent.com/0xAkuti/tiffin-apps/{ref}/apps/piv/page.html"
 
 [[package.metadata.tiffin.usb]]
 smart-card = { aid = "A000000308000010000100" }
