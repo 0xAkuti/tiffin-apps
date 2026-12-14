@@ -7,6 +7,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
 <title>Blackjack</title>
 <style>
   .top { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 10px; }
@@ -18,16 +19,20 @@
   }
   .felt {
     position: relative; min-height: 300px; display: flex; flex-direction: column;
-    justify-content: space-around; gap: 18px; padding: 20px; border: 0; color: white; overflow: hidden;
+    justify-content: space-around; gap: 12px; padding: 16px 10px; border: 0; color: white; overflow: hidden;
     background: radial-gradient(ellipse at 50% 20%, oklch(0.5 0.09 160), oklch(0.34 0.07 165));
   }
   .hello { text-align: center; color: oklch(1 0 0 / 0.75); }
+  .stack { display: flex; justify-content: center; margin: 0 0 24px; }
+  .stack .pc:first-child { transform: rotate(-12deg); }
+  .stack .pc:last-child { transform: rotate(12deg); margin-left: -38px; }
   .who {
+    justify-content: center;
     font-size: 0.82rem; font-weight: 600; color: oklch(1 0 0 / 0.75); margin-bottom: 8px;
     display: flex; gap: 8px; align-items: center;
   }
   .tot { padding: 1px 8px; border-radius: 99px; background: oklch(0 0 0 / 0.25); color: white; font-variant-numeric: tabular-nums; }
-  .cards { display: flex; flex-wrap: wrap; gap: 8px; min-height: 92px; }
+  .cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; min-height: 92px; }
   .pc {
     position: relative; width: 64px; height: 90px; border-radius: 8px; background: white;
     color: oklch(0.2 0.01 85); box-shadow: 0 4px 10px oklch(0 0 0 / 0.3);
@@ -39,20 +44,41 @@
   .pip { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.9rem; }
   @keyframes deal { from { opacity: 0; transform: translate(40px, -30px) rotate(8deg); } to { opacity: 1; transform: none; } }
   .result {
-    position: absolute; right: 16px; top: 50%; transform: translateY(-50%); display: flex;
-    flex-direction: column; align-items: center; padding: 10px 18px; border-radius: var(--r);
+    display: flex; gap: 10px; justify-content: center; align-self: center;
+    align-items: center; padding: 6px 16px; border-radius: var(--r);
     background: oklch(0 0 0 / 0.45); backdrop-filter: blur(4px); animation: pop 0.3s var(--ease) both 0.25s;
   }
-  .result b { font-size: 1.2rem; }
+  .result b { font-size: 1.05rem; }
   .result.win span { color: oklch(0.85 0.17 150); }
   .result.lose span { color: oklch(0.8 0.13 25); }
-  @keyframes pop { from { opacity: 0; transform: translateY(-50%) scale(0.85); } }
+  @keyframes pop { from { opacity: 0; transform: scale(0.85); } }
   .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
   .bet { display: flex; align-items: center; gap: 10px; }
   .amount { display: flex; flex-direction: column; align-items: center; min-width: 48px; line-height: 1.1; }
   .amount b { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
   .quick { display: flex; gap: 6px; }
-  .deal { min-width: 120px; }
+  .quick .btn[aria-pressed=true] { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+  .deal { flex: 1; min-width: 110px; }
+  .controls > [data-op] { flex: 1; padding-inline: 8px; }
+  .stake { align-self: center; padding: 4px 14px; border: 1px solid #ffffff50; border-radius: 99px; font-size: .88rem; }
+  @media (max-width: 600px) {
+    .felt { min-height: 246px; padding: 12px 8px; gap: 10px; }
+    .cards { min-height: 76px; gap: 4px; }
+    .cards .pc { width: 52px; height: 74px; }
+    .cards:has(.pc:nth-child(5)) { padding-left: 18px; }
+    .cards:has(.pc:nth-child(5)) .pc { margin-left: -18px; }
+    .corner { font-size: .8rem; left: 4px; top: 4px; }
+    .pip { font-size: 1.45rem; }
+    .controls { gap: 10px; margin-top: 12px; }
+    .quick { order: -1; width: 100%; }
+    .quick .btn { flex: 1 1 auto; padding-inline: 6px; }
+    .bet { gap: 5px; }
+    .deal { padding-inline: 8px; min-width: 100px; }
+    #fairrow { flex-wrap: wrap; gap: 8px; }
+    #fairrow .row-text { flex-basis: 130px; }
+    #fairrow .row-end { margin-left: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { .fresh .pc, .result { animation: none; } }
   .row-ico.good { background: var(--ok-soft); color: var(--ok); }
   .row-ico.bad { background: var(--danger-soft); color: var(--danger); }
   .deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; margin-top: 10px; }
@@ -71,12 +97,14 @@
   <span class="faint small" id="handno"></span>
 </div>
 <div class="felt card" id="felt"><p class="hello">…</p></div>
-<div class="controls" id="controls"></div>
+<div class="controls tf-actions" id="controls"></div>
 <div id="fairness" hidden>
-  <h2 class="group-title">Fair play</h2>
-  <div class="group"><div class="row" id="fairrow"></div></div>
+  <div class="group tf-list"><div class="row" id="fairrow"></div></div>
   <div class="deck" id="deck" aria-label="The deck, in order" hidden></div>
-  <p class="faint small key" id="key"></p>
+  <details class="tf-disclosure key">
+    <summary>How the deck is verified</summary>
+    <p class="muted small" id="key"></p>
+  </details>
 </div>
 
 <script id="fair">
@@ -269,13 +297,17 @@ globalThis.fair = (() => {
           <div class="who">Dealer ${playing ? "" : `<span class="tot">${total(hand.dealer).total}</span>`}</div>
           <div class="cards">${hand.dealer.map(card).join("")}${playing ? card(null, 1) : ""}</div>
         </div>
+        ${r ? `<div class="result ${r.tone}" role="status"><b>${r.text}</b><span>${r.sub}</span></div>`
+            : `<div class="stake">Bet · ${hand.bet}</div>`}
         <div class="side ${fresh ? "fresh" : ""}">
           <div class="who">You <span class="tot">${shownTotal}</span></div>
           <div class="cards">${hand.player.map(card).join("")}</div>
-        </div>
-        ${r ? `<div class="result ${r.tone}" role="status"><b>${r.text}</b><span>${r.sub}</span></div>` : ""}`;
+        </div>`;
     } else {
-      $("felt").innerHTML = `<p class="hello">${table ? "Place a bet to start" : "…"}</p>`;
+      $("felt").innerHTML = `<div class="hello">
+        <div class="stack" aria-hidden="true"><span class="pc back"></span><span class="pc back"></span></div>
+        ${table ? (chips ? "Place a bet to start" : "Get more chips to play") : "…"}
+      </div>`;
     }
 
     // the buttons
@@ -296,13 +328,15 @@ globalThis.fair = (() => {
           <button class="btn icon" data-bet="+1" ${bet >= chips ? "disabled" : ""} aria-label="Raise the bet">+</button>
         </div>
         <div class="quick">
-          ${QUICK.filter((q) => q < chips).map((q) => `<button class="btn sm" data-set="${q}">${q}</button>`).join("")}
-          <button class="btn sm" data-set="${chips}">All in</button>
+          ${QUICK.filter((q) => q < chips).map((q) => `<button class="btn sm" data-set="${q}" aria-pressed="${bet === q}">${q}</button>`).join("")}
+          <button class="btn sm" data-set="${chips}" aria-pressed="${bet === chips}">All in</button>
         </div>
         <button class="btn lg brand deal" id="deal" ${busy || !key ? "disabled" : ""}>${icon("spade", 17)} Deal</button>`;
     } else {
       c.innerHTML = "";
     }
+
+    if (busy) for (const button of c.querySelectorAll("button")) button.disabled = true;
 
     // fair play
     $("fairness").hidden = !(hand && key);
@@ -317,7 +351,7 @@ globalThis.fair = (() => {
       } else {
         row.innerHTML = `<span class="row-ico good">${icon("check")}</span>
           <span class="row-text"><span>Fair deck</span><span class="sub">Every card came from the deck it locked in</span></span>
-          <span class="row-end"><button class="btn sm" id="showdeck">${showDeck ? "Hide deck" : "Show deck"}</button></span>`;
+          <span class="row-end"><button class="btn sm" id="showdeck" aria-controls="deck" aria-expanded="${showDeck}">${showDeck ? "Hide deck" : "Show deck"}</button></span>`;
       }
       const deck = $("deck");
       deck.hidden = !(showDeck && hand.deck);

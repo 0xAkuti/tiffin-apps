@@ -1,6 +1,6 @@
 [package]
 name = "tiffin-blackjack"
-version = "1.1.0"
+version = "1.2.0"
 description = "Blackjack against the Dabao, which deals from a deck it signs before the first card and shows after"
 edition.workspace = true
 license.workspace = true
