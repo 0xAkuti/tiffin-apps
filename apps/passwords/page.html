@@ -51,7 +51,6 @@
   .err { color: var(--danger); margin: 0; }
   .made { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--r); background: var(--surface-2); }
   .made code { flex: 1; overflow-wrap: anywhere; font-size: 0.95rem; }
-  .confirm { display: flex; align-items: center; gap: 8px; }
   .sk { height: 112px; border-radius: var(--r-lg); background: var(--surface-2); }
   .spinner {
     width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong);
@@ -390,6 +389,7 @@
     const err = formError(form);
     $("ferr").hidden = !err;
     $("ferr").textContent = err;
+    for (const control of $("sheet").querySelectorAll("input, button")) control.disabled = form.saving;
     $("sheet").querySelector("[data-act=save]").disabled = !canSave(form) || form.saving;
     $("sheet").querySelector("[data-act=save]").textContent = form.saving ? "Saving…" : "Save";
   }
@@ -409,6 +409,7 @@
         form = null;
         flashOk(`${n} saved`);
       } else {
+        form.saving = false;
         form.made = p;
       }
       drawSheet();
