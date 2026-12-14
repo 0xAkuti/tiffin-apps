@@ -6,12 +6,32 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
 <title>Dice</title>
 <style>
-  .table { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px; }
-  .pick { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; }
-  .count { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
-  .count span { min-width: 58px; text-align: center; }
+  .table { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+  #sides {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.35fr);
+    width: 100%; gap: 1px;
+  }
+  #sides button { padding: 0; min-width: 0; height: 40px; justify-content: center; }
+  .pick { display: flex; gap: 16px; justify-content: center; align-items: center; }
+  .count { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+  .count span { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }
+  .count .btn { font-size: 1.2rem; }
+  .pick .roll { flex: 1; }
+  @media (max-width: 360px) {
+    #sides button { font-size: .82rem; }
+    .pick { gap: 10px; }
+    .count { gap: 3px; }
+    .pick .roll { padding-inline: 8px; }
+  }
+  @media (max-width: 285px) {
+    #sides { grid-template-columns: repeat(4, 1fr); }
+    .pick { flex-direction: column; }
+    .pick .roll { flex: auto; width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { .dice .die { animation: none; } }
   .felt {
     width: 100%; min-height: 180px; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 14px; border-radius: var(--r-lg); padding: 22px 12px;
@@ -33,9 +53,8 @@
     from { opacity: 0; transform: translateY(-26px) rotate(-200deg) scale(0.6); }
     to { opacity: 1; transform: none; }
   }
-  .total { display: flex; align-items: center; gap: 10px; color: white; margin: 0; }
-  .total b { font-size: 1.6rem; }
-  .roll { min-width: 200px; }
+  .total { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; color: white; margin: 0; }
+  .total b { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
   .num { font-weight: 650; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
   .row-end { color: var(--ok); }
   .key { margin: 10px 4px 0; }
@@ -46,23 +65,26 @@
 <body>
 <div id="error" class="callout danger" hidden></div>
 
-<div class="table card">
-  <div class="pick">
-    <div class="seg" role="tablist" aria-label="Dice" id="sides"></div>
+<div class="table">
+  <div class="felt" aria-live="polite" id="felt"><p class="faint">Pick your dice and roll</p></div>
+  <div class="seg" role="tablist" aria-label="Dice" id="sides"></div>
+  <div class="pick tf-actions">
     <div class="count" role="group" aria-label="How many dice">
       <button class="btn sm icon" id="less" aria-label="One die less">−</button>
       <span id="count"></span>
       <button class="btn sm icon" id="more" aria-label="One die more">+</button>
     </div>
+    <button class="btn brand lg roll" id="roll" disabled></button>
   </div>
-  <div class="felt" aria-live="polite" id="felt"><p class="faint">Pick your dice and roll</p></div>
-  <button class="btn brand lg roll" id="roll" disabled></button>
 </div>
 
 <div id="history" hidden>
   <h2 class="group-title">Rolls</h2>
-  <div class="group" id="rolls"></div>
-  <p class="faint small key" id="key"></p>
+  <div class="group tf-list" id="rolls"></div>
+  <details class="tf-disclosure key">
+    <summary>How rolls are verified</summary>
+    <p class="muted small" id="key"></p>
+  </details>
 </div>
 
 <script id="fair">
@@ -148,11 +170,15 @@ globalThis.fair = (() => {
     return r;
   }
 
+  $("sides").innerHTML = DICE.map((d) => `<button role="tab" data-d="${d}">d${d}</button>`).join("");
   function controls() {
-    $("sides").innerHTML = DICE.map((d) => `<button role="tab" aria-selected="${d === sides}" data-d="${d}">d${d}</button>`).join("");
+    for (const button of $("sides").children) {
+      button.setAttribute("aria-selected", String(Number(button.dataset.d) === sides));
+      button.disabled = rolling;
+    }
     $("count").innerHTML = `<b>${count}</b> ${count === 1 ? "die" : "dice"}`;
-    $("less").disabled = count <= 1;
-    $("more").disabled = count >= 10;
+    $("less").disabled = rolling || count <= 1;
+    $("more").disabled = rolling || count >= 10;
     $("roll").disabled = !key || rolling;
     $("roll").innerHTML = `${icon("dice")} ${rolling ? "Rolling…" : `Roll ${count}d${sides}`}`;
   }
