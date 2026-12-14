@@ -23,6 +23,7 @@ repository is also the example of how an app repository is laid out.
 | [media](apps/media) | `io.github.0xakuti.tiffin.media` | media keys: play, skip, volume | `tiffin media ...` (declared commands) |
 | [hello](apps/hello) | `io.github.0xakuti.tiffin.hello` | the SDK's example: hello, its identity, sealing a note | `tiffin hello ...` (declared commands) |
 | [ramtest](apps/ramtest) | `io.github.0xakuti.tiffin.ramtest` | a test app that takes and gives back RAM (not released: build it yourself) | `tiffin dev send` |
+| [leanpq-bench](apps/leanpq-bench) | `io.github.0xakuti.tiffin.leanpq.bench` | times the PQ Account's signatures phase by phase, with a fixed test key (not released: build it yourself; `bench.py`) | `apps/leanpq-bench/bench.py` |
 
 Install (with the [tiffin CLI](https://github.com/0xAkuti/tiffin): `pipx install git+https://github.com/0xAkuti/tiffin`):
 
