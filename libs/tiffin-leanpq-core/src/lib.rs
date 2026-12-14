@@ -1,0 +1,720 @@
+//! leanSPHINCS as ethereum/lean-sphincs specifies it (`formal/Scheme/Spec.lean` at commit b8baf1b; the
+//! scheme is under audit and may change): the standard profile, byte for byte as its reference signer.
+//!
+//! FORS with 17 trees of height 10 under a hypertree of three layers (heights 5, 5 and 20, from the
+//! bottom), WOTS+C with 40 chains of length 16 and target sum 375, hashes of 20 bytes: Keccak-256 for
+//! the tweakable hashes, SHAKE256 for the secrets. Public key 40 bytes, message 40, signature 6,772.
+//! The key keeps the first 2^10 leaves of the top tree (the standard profile): a signature grinds its
+//! randomizer until it lands there, and the key may sign at most [`LIMIT`] times. Counting is the
+//! caller's: this crate keeps no state.
+//!
+//! Made for a small device. Nearly every hash is done hundreds at a time ([`Keccak`]), so that hardware
+//! can. Of the 2^10 kept leaves the key keeps only the 64 nodes above them at height 4 ([`CACHE_LEN`] bytes,
+//! public); a signature makes the 16 leaves under its node again, about a tenth of its work.
+
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+pub use tiffin_leansphincs::keccak::State;
+/// Keccak-f[1600] on the CPU.
+pub use tiffin_leansphincs::keccak::f1600;
+use tiffin_leansphincs::keccak::{LAST, RATE};
+use zeroize::{Zeroize, Zeroizing};
+
+/// Bytes of a hash value.
+pub const N: usize = 20;
+pub const SEED_LEN: usize = 32;
+pub const PUBLIC_LEN: usize = 2 * N;
+pub const MESSAGE_LEN: usize = 40;
+pub const SIG_LEN: usize = N + FORS_LEN + layer_len(LAYERS[0]) + layer_len(LAYERS[1]) + layer_len(LAYERS[2]);
+const _: () = assert!(SIG_LEN == 6772);
+/// Signatures a key may make (requests, counting those that return none): 159 bits of security.
+pub const LIMIT: u32 = 130_687;
+/// The key's kept nodes, as [`SecretKey::cache`] writes them.
+pub const CACHE_LEN: usize = KEPT_NODES * N;
+/// Work (Keccak permutations, about) of making a key, and of a signature.
+pub const KEYGEN_WORK: u32 = 628_748;
+pub const SIGN_WORK: u32 = 96_000;
+
+const K: usize = 17;
+const A: usize = 10;
+const V: usize = 40;
+const W: u32 = 16;
+const T: u32 = 375;
+/// Heights of the layers, bottom first.
+const LAYERS: [usize; 3] = [5, 5, 20];
+/// The standard profile: the first 2^10 leaves of the top tree.
+const PROFILE: usize = 10;
+const KEPT_LEAVES: usize = 1 << PROFILE;
+/// The key keeps the nodes above the kept leaves at this height.
+const KEPT_HEIGHT: usize = 4;
+const KEPT_NODES: usize = KEPT_LEAVES >> KEPT_HEIGHT;
+const SURROGATES: usize = LAYERS[2] - PROFILE;
+/// One-time keys made at once: a lower tree's.
+const GROUP: usize = 1 << LAYERS[0];
+const FORS_LEN: usize = K * (A + 1) * N;
+const ATTEMPTS: u64 = 1 << 32;
+const TAG: &[u8] = b"leanSPHINCS";
+/// FIPS 205's framing of a message under the context "leanSPHINCS:160-v1".
+const FRAME: &[u8; 20] = b"\x00\x12leanSPHINCS:160-v1";
+
+const fn layer_len(height: usize) -> usize { 4 + V * N + height * N }
+
+// address types
+const CHAIN: u8 = 0;
+const WOTS_PK: u8 = 1;
+const TREE: u8 = 2;
+const FORS_TREE: u8 = 3;
+const FORS_ROOTS: u8 = 4;
+const WOTS_PRF: u8 = 5;
+const FORS_PRF: u8 = 6;
+const ENCODING: u8 = 7;
+const SURROGATE: u8 = 8;
+const KEYS: u8 = 9;
+
+// sponge padding
+const KECCAK: u8 = 0x01;
+const SHAKE: u8 = 0x1f;
+/// Bytes absorbed per permutation.
+const BLOCK: usize = RATE * 8;
+
+type Node = [u8; N];
+
+/// FIPS 205's compressed address (22 bytes): layer, tree (8 bytes), type, key pair and two words, big-endian.
+#[derive(Clone, Copy)]
+struct Adrs {
+    layer: u8,
+    tree: u64,
+    kind: u8,
+    pair: u32,
+    w2: u32,
+    w3: u32,
+}
+
+impl Adrs {
+    const fn new(layer: usize, tree: u64, kind: u8, pair: u32) -> Self {
+        Adrs { layer: layer as u8, tree, kind, pair, w2: 0, w3: 0 }
+    }
+
+    const fn at(self, w2: u32, w3: u32) -> Self { Adrs { w2, w3, ..self } }
+
+    fn bytes(&self) -> [u8; 22] {
+        let mut b = [0u8; 22];
+        b[0] = self.layer;
+        b[1..9].copy_from_slice(&self.tree.to_be_bytes());
+        b[9] = self.kind;
+        b[10..14].copy_from_slice(&self.pair.to_be_bytes());
+        b[14..18].copy_from_slice(&self.w2.to_be_bytes());
+        b[18..22].copy_from_slice(&self.w3.to_be_bytes());
+        b
+    }
+}
+
+/// Writes `parts` one after the other from the start of `b`.
+fn put(b: &mut [u8], parts: &[&[u8]]) {
+    let mut at = 0;
+    for p in parts {
+        b[at..at + p.len()].copy_from_slice(p);
+        at += p.len();
+    }
+    debug_assert_eq!(at, b.len());
+}
+
+fn load(s: &mut State, b: &[u8; BLOCK]) {
+    for (l, c) in s.iter_mut().zip(b.chunks_exact(8)) {
+        *l = u64::from_le_bytes(c.try_into().unwrap());
+    }
+    s[RATE..].fill(0);
+}
+
+fn store(s: &State, out: &mut [u8]) {
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = (s[i / 8] >> (8 * (i % 8))) as u8;
+    }
+}
+
+/// A sponge on the CPU: Keccak-256 or SHAKE256 by `suffix`, squeezed into `out`.
+fn sponge(parts: &[&[u8]], suffix: u8, out: &mut [u8]) {
+    let mut a = [0u64; 25];
+    let mut n = 0;
+    for &b in parts.iter().flat_map(|p| p.iter()) {
+        a[n / 8] ^= (b as u64) << (8 * (n % 8));
+        n += 1;
+        if n == BLOCK {
+            f1600(&mut a);
+            n = 0;
+        }
+    }
+    a[n / 8] ^= (suffix as u64) << (8 * (n % 8));
+    a[RATE - 1] ^= LAST;
+    for chunk in out.chunks_mut(BLOCK) {
+        f1600(&mut a);
+        store(&a, chunk);
+    }
+    a.zeroize();
+}
+
+/// Keccak-256 (the EVM's) of `parts`, one after the other.
+pub fn keccak256(parts: &[&[u8]]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    sponge(parts, KECCAK, &mut out);
+    out
+}
+
+fn shake256(parts: &[&[u8]], out: &mut [u8]) { sponge(parts, SHAKE, out) }
+
+/// The tweakable hash: Keccak-256(P | address | x), cut to [`N`] bytes.
+fn th(p: &Node, a: Adrs, x: &[u8]) -> Node {
+    let h = keccak256(&[p, &a.bytes(), x]);
+    h[..N].try_into().unwrap()
+}
+
+/// Where a key's and its signatures' many Keccak permutations are done, a batch at a time.
+pub trait Keccak {
+    /// Room for the states of a batch (one at least).
+    fn states(&mut self) -> &mut [State];
+    /// Keccak-f on the first `n` states. Only the first `lanes` lanes of each result are used.
+    fn permute(&mut self, n: usize, lanes: usize);
+}
+
+/// The CPU.
+pub struct Soft(Vec<State>);
+
+impl Soft {
+    /// Batches of `states`.
+    pub fn new(states: usize) -> Self { Soft(vec![[0; 25]; states.max(1)]) }
+}
+
+impl Keccak for Soft {
+    fn states(&mut self) -> &mut [State] { &mut self.0 }
+
+    fn permute(&mut self, n: usize, _lanes: usize) {
+        for s in &mut self.0[..n] {
+            f1600(s);
+        }
+    }
+}
+
+/// Hashes `n` inputs of `len` bytes (less than a block) with the sponge of `suffix`, each squeezed to `out`
+/// bytes: `input(data, i, bytes)` writes input `i`, `output(data, i, at, bytes)` gets its output from `at` on,
+/// a block at a time. The inputs of a batch are all read before its outputs are handed on.
+#[allow(clippy::too_many_arguments)]
+fn batch<D: ?Sized>(
+    k: &mut dyn Keccak,
+    n: usize,
+    len: usize,
+    suffix: u8,
+    out: usize,
+    data: &mut D,
+    input: impl Fn(&D, usize, &mut [u8]),
+    mut output: impl FnMut(&mut D, usize, usize, &[u8]),
+) {
+    debug_assert!(len < BLOCK);
+    let mut buf = [0u8; BLOCK];
+    let mut start = 0;
+    while start < n {
+        let m = k.states().len().min(n - start);
+        for (j, s) in k.states()[..m].iter_mut().enumerate() {
+            buf.fill(0);
+            input(data, start + j, &mut buf[..len]);
+            buf[len] ^= suffix;
+            buf[BLOCK - 1] ^= 0x80;
+            load(s, &buf);
+        }
+        let mut done = 0;
+        while done < out {
+            let now = (out - done).min(BLOCK);
+            let lanes = if done + now < out { 25 } else { now.div_ceil(8) };
+            k.permute(m, lanes);
+            for (j, s) in k.states()[..m].iter().enumerate() {
+                store(s, &mut buf[..now]);
+                output(data, start + j, done, &buf[..now]);
+            }
+            done += now;
+        }
+        start += m;
+    }
+    // they may be secret
+    buf.zeroize();
+    let used = k.states().len().min(n);
+    k.states()[..used].as_flattened_mut().zeroize();
+}
+
+/// Called while working, with the Keccak permutations done since the last call; `false` stops.
+pub type Progress<'a> = &'a mut dyn FnMut(u32) -> bool;
+
+/// The digits of a WOTS+C code (the first 160 bits of `h`, 4 at a time), if they add up to the target.
+fn digits(h: &[u8]) -> Option<[u8; V]> {
+    let mut x = [0u8; V];
+    for (two, b) in x.chunks_exact_mut(2).zip(h) {
+        two[0] = b >> 4;
+        two[1] = b & 15;
+    }
+    (x.iter().map(|&d| d as u32).sum::<u32>() == T).then_some(x)
+}
+
+/// The hypertree leaf a digest picks (bottom layer lowest, 30 bits), and the leaf each FORS tree opens.
+fn split(d: &[u8; 32]) -> (u32, [u32; K]) {
+    let mut indices = [0u32; K];
+    for (c, x) in indices.iter_mut().enumerate() {
+        for bit in c * A..(c + 1) * A {
+            *x = *x << 1 | (d[bit / 8] >> (7 - bit % 8) & 1) as u32;
+        }
+    }
+    const MD: usize = (K * A).div_ceil(8);
+    let high = u32::from_be_bytes(d[MD..MD + 4].try_into().unwrap()) & ((1 << 25) - 1);
+    (high << 5 | (d[MD + 4] & 31) as u32, indices)
+}
+
+/// (tree, leaf) of hypertree leaf `index` on `layer`.
+fn position(index: u32, layer: usize) -> (u64, u32) {
+    let e = index >> LAYERS[..layer].iter().sum::<usize>();
+    ((e >> LAYERS[layer]) as u64, e & ((1 << LAYERS[layer]) - 1))
+}
+
+/// `r` + `i`, as big-endian numbers of [`N`] bytes.
+fn add(r: &Node, i: u64) -> Node {
+    let mut out = *r;
+    let mut carry = i as u128;
+    for b in out.iter_mut().rev() {
+        carry += *b as u128;
+        *b = carry as u8;
+        carry >>= 8;
+    }
+    out
+}
+
+/// Node `i` at height `z` of the top tree.
+fn top(z: u32, i: u32) -> Adrs { Adrs::new(2, 0, TREE, 0).at(z, i) }
+
+/// A secret key with its kept nodes.
+pub struct SecretKey {
+    seed: Zeroizing<[u8; SEED_LEN]>,
+    prf: Zeroizing<[u8; 32]>,
+    p: Node,
+    root: Node,
+    /// The top tree's nodes at [`KEPT_HEIGHT`] above the kept leaves.
+    kept: [Node; KEPT_NODES],
+    /// The nodes of the top tree in place of the rest of it, from height 11 up: in every signature.
+    surrogates: [Node; SURROGATES],
+}
+
+impl SecretKey {
+    fn expand(seed: &[u8; SEED_LEN]) -> Self {
+        let mut o = Zeroizing::new([0u8; N + 32]);
+        // the profile in P's place: a key per profile
+        shake256(&[TAG, &[0; N - 12], &[PROFILE as u8], &Adrs::new(0, 0, KEYS, 0).bytes(), seed], &mut o[..]);
+        let mut key = SecretKey {
+            seed: Zeroizing::new(*seed),
+            prf: Zeroizing::new(o[N..].try_into().unwrap()),
+            p: o[..N].try_into().unwrap(),
+            root: [0; N],
+            kept: [[0; N]; KEPT_NODES],
+            surrogates: [[0; N]; SURROGATES],
+        };
+        let mut s = [0u8; SURROGATES * N];
+        shake256(&[&key.p, &Adrs::new(2, 0, SURROGATE, 0).bytes(), &key.seed[..]], &mut s);
+        for (n, b) in key.surrogates.iter_mut().zip(s.chunks_exact(N)) {
+            n.copy_from_slice(b);
+        }
+        key
+    }
+
+    /// Makes the key of `seed` ([`KEYGEN_WORK`]).
+    pub fn generate(seed: &[u8; SEED_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<Self> {
+        let mut key = Self::expand(seed);
+        let mut part = [[0u8; N]; 1 << KEPT_HEIGHT];
+        for j in 0..KEPT_NODES {
+            let first = (j << KEPT_HEIGHT) as u32;
+            key.wots_leaves(k, 2, 0, first, &mut part, None, progress)?;
+            key.kept[j] = key.merkle(k, &mut part, |z, i| top(z, (first >> z) + i), None, &mut []);
+        }
+        key.root = key.top_root(k);
+        Some(key)
+    }
+
+    /// The key of `seed` from its kept nodes ([`cache`](Self::cache)), at once. Other nodes than this seed's
+    /// give another public key, and no signature.
+    pub fn from_cache(seed: &[u8; SEED_LEN], cache: &[u8; CACHE_LEN], k: &mut dyn Keccak) -> Self {
+        let mut key = Self::expand(seed);
+        for (n, b) in key.kept.iter_mut().zip(cache.chunks_exact(N)) {
+            n.copy_from_slice(b);
+        }
+        key.root = key.top_root(k);
+        key
+    }
+
+    /// What to keep for [`from_cache`](Self::from_cache). Not secret.
+    pub fn cache(&self) -> Box<[u8; CACHE_LEN]> {
+        let mut out = Box::new([0u8; CACHE_LEN]);
+        out.copy_from_slice(self.kept.as_flattened());
+        out
+    }
+
+    pub fn public(&self) -> [u8; PUBLIC_LEN] {
+        let mut out = [0u8; PUBLIC_LEN];
+        put(&mut out, &[&self.p, &self.root]);
+        out
+    }
+
+    /// The root of the top tree, from the kept nodes and the surrogates.
+    fn top_root(&self, k: &mut dyn Keccak) -> Node {
+        let mut nodes = self.kept;
+        let kept = self.merkle(k, &mut nodes, |z, i| top(z + KEPT_HEIGHT as u32, i), None, &mut []);
+        self.above_kept(kept)
+    }
+
+    fn above_kept(&self, mut n: Node) -> Node {
+        for (z, s) in self.surrogates.iter().enumerate() {
+            n = th(&self.p, top((PROFILE + 1 + z) as u32, 0), [n, *s].as_flattened());
+        }
+        n
+    }
+
+    /// The leaves of the one-time keys `first..first + out.len()` of (`layer`, `tree`) into `out`. With `sign`
+    /// (leaf, digits, chain values): that key's chain values at its digits.
+    #[allow(clippy::too_many_arguments)]
+    fn wots_leaves(
+        &self,
+        k: &mut dyn Keccak,
+        layer: usize,
+        tree: u64,
+        first: u32,
+        out: &mut [Node],
+        mut sign: Option<(u32, &[u8; V], &mut [Node; V])>,
+        progress: Progress,
+    ) -> Option<()> {
+        let g = out.len();
+        let (p, seed) = (&self.p, &self.seed[..]);
+        let mut v: Zeroizing<Vec<Node>> = Zeroizing::new(vec![[0; N]; g * V]);
+        batch(
+            k,
+            g,
+            N + 22 + SEED_LEN,
+            SHAKE,
+            V * N,
+            &mut v[..],
+            |_, i, b| put(b, &[p, &Adrs::new(layer, tree, WOTS_PRF, first + i as u32).bytes(), seed]),
+            |v, i, at, bytes| v.as_flattened_mut()[i * V * N + at..][..bytes.len()].copy_from_slice(bytes),
+        );
+        let mut capture = |v: &[Node], step: u32| {
+            if let Some((leaf, x, y)) = &mut sign {
+                if let Some(l) = leaf.checked_sub(first).filter(|&l| (l as usize) < g) {
+                    for i in 0..V {
+                        if x[i] as u32 == step {
+                            y[i] = v[l as usize * V + i];
+                        }
+                    }
+                }
+            }
+        };
+        capture(&v, 0);
+        for j in 0..W - 1 {
+            batch(
+                k,
+                g * V,
+                N + 22 + N,
+                KECCAK,
+                N,
+                &mut v[..],
+                |v, i, b| {
+                    let a = Adrs::new(layer, tree, CHAIN, first + (i / V) as u32).at((i % V) as u32, j);
+                    put(b, &[p, &a.bytes(), &v[i]])
+                },
+                |v, i, _, h| v[i].copy_from_slice(h),
+            );
+            capture(&v, j + 1);
+            if !progress((g * V) as u32) {
+                return None;
+            }
+        }
+        for (l, o) in out.iter_mut().enumerate() {
+            *o = th(p, Adrs::new(layer, tree, WOTS_PK, first + l as u32), v[l * V..][..V].as_flattened());
+        }
+        progress(g as u32 * 13).then_some(())
+    }
+
+    /// The tree over `nodes` (2^height of them, which it overwrites): its root. The siblings on the way up
+    /// from leaf `open` go into `path`. `adrs(z, i)`: the address of node `i` at height `z`.
+    fn merkle(
+        &self,
+        k: &mut dyn Keccak,
+        nodes: &mut [Node],
+        adrs: impl Fn(u32, u32) -> Adrs,
+        open: Option<u32>,
+        path: &mut [Node],
+    ) -> Node {
+        let p = &self.p;
+        for z in 1..=nodes.len().trailing_zeros() {
+            if let Some(o) = open {
+                path[z as usize - 1] = nodes[((o >> (z - 1)) ^ 1) as usize];
+            }
+            // in place: a node's children are at or after it, and a batch reads all before it writes
+            batch(
+                k,
+                nodes.len() >> z,
+                N + 22 + 2 * N,
+                KECCAK,
+                N,
+                nodes,
+                |v, i, b| put(b, &[p, &adrs(z, i as u32).bytes(), &v[2 * i], &v[2 * i + 1]]),
+                |v, i, _, h| v[i].copy_from_slice(h),
+            );
+        }
+        nodes[0]
+    }
+
+    /// Opens the FORS trees under bottom leaf (`tree`, `leaf`) into `sig`: the FORS public key. `nodes`: room
+    /// for a tree's 2^10 leaves.
+    #[allow(clippy::too_many_arguments)]
+    fn fors(
+        &self,
+        k: &mut dyn Keccak,
+        tree: u64,
+        leaf: u32,
+        indices: &[u32; K],
+        sig: &mut [u8],
+        nodes: &mut [Node],
+        progress: Progress,
+    ) -> Option<Node> {
+        let p = &self.p;
+        let at = Adrs::new(0, tree, FORS_TREE, leaf);
+        let mut roots = [[0u8; N]; K];
+        for (c, (root, out)) in roots.iter_mut().zip(sig.chunks_exact_mut((A + 1) * N)).enumerate() {
+            let first = (c << A) as u32;
+            shake256(&[p, &Adrs::new(0, tree, FORS_PRF, leaf).at(0, first).bytes(), &self.seed[..]], nodes.as_flattened_mut());
+            let s = indices[c];
+            out[..N].copy_from_slice(&nodes[s as usize]);
+            batch(
+                k,
+                1 << A,
+                N + 22 + N,
+                KECCAK,
+                N,
+                nodes,
+                |v, j, b| put(b, &[p, &at.at(0, first + j as u32).bytes(), &v[j]]),
+                |v, j, _, h| v[j].copy_from_slice(h),
+            );
+            let mut path = [[0u8; N]; A];
+            *root = self.merkle(k, nodes, |z, i| at.at(z, ((c as u32) << (A as u32 - z)) + i), Some(s), &mut path);
+            out[N..].copy_from_slice(path.as_flattened());
+            if !progress(151 + (2 << A)) {
+                return None;
+            }
+        }
+        Some(th(p, Adrs::new(0, tree, FORS_ROOTS, leaf), roots.as_flattened()))
+    }
+
+    /// The least counter with which one-time key (`layer`, `tree`, `leaf`) signs `m`, and the digits it gives.
+    fn counter(&self, k: &mut dyn Keccak, layer: usize, tree: u64, leaf: u32, m: &Node, progress: Progress) -> Option<(u32, [u8; V])> {
+        let enc = Adrs::new(layer, tree, ENCODING, leaf).bytes();
+        let mut from = 0u64;
+        while from < ATTEMPTS {
+            let n = (k.states().len() as u64).min(ATTEMPTS - from) as usize;
+            let mut found = None;
+            batch(
+                k,
+                n,
+                N + 22 + N + 4,
+                KECCAK,
+                N,
+                &mut found,
+                |_, i, b| put(b, &[&self.p, &enc, m, &((from + i as u64) as u32).to_be_bytes()]),
+                |f, i, _, h| {
+                    if f.is_none() {
+                        *f = digits(h).map(|x| ((from + i as u64) as u32, x));
+                    }
+                },
+            );
+            if found.is_some() {
+                return found;
+            }
+            from += n as u64;
+            if !progress(n as u32) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// The first randomizer, from the one the message gives on, whose leaf is a kept one: it, the leaf and the
+    /// FORS leaves.
+    fn randomizer(&self, k: &mut dyn Keccak, m: &[u8; MESSAGE_LEN], progress: Progress) -> Option<(Node, u32, [u32; K])> {
+        let o = keccak256(&[&self.prf[..], &self.p, FRAME, m]);
+        let r0: Node = o[..N].try_into().unwrap();
+        let mut from = 0u64;
+        while from < ATTEMPTS {
+            let n = (k.states().len() as u64).min(ATTEMPTS - from) as usize;
+            let mut found = None;
+            batch(
+                k,
+                n,
+                4 * N + MESSAGE_LEN,
+                KECCAK,
+                32,
+                &mut found,
+                |_, i, b| put(b, &[&add(&r0, from + i as u64), &self.p, &self.root, FRAME, m]),
+                |f, i, _, d| {
+                    let (index, indices) = split(d.try_into().unwrap());
+                    if f.is_none() && position(index, 2).1 < KEPT_LEAVES as u32 {
+                        *f = Some((add(&r0, from + i as u64), index, indices));
+                    }
+                },
+            );
+            if found.is_some() {
+                return found;
+            }
+            from += n as u64;
+            if !progress(n as u32) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Signs `msg` ([`SIGN_WORK`]). `None` if `progress` stopped it, a search gave up, or what was made doesn't
+    /// match the kept nodes (a fault, or nodes that aren't this seed's).
+    pub fn sign(&self, msg: &[u8; MESSAGE_LEN], sig: &mut [u8; SIG_LEN], k: &mut dyn Keccak, progress: Progress) -> Option<()> {
+        let (r, index, indices) = self.randomizer(k, msg, progress)?;
+        sig[..N].copy_from_slice(&r);
+        let mut nodes: Zeroizing<Vec<Node>> = Zeroizing::new(vec![[0; N]; 1 << A]);
+        let (tree, leaf) = position(index, 0);
+        let mut m = self.fors(k, tree, leaf, &indices, &mut sig[N..N + FORS_LEN], &mut nodes, progress)?;
+        let mut at = N + FORS_LEN;
+        for (layer, &h) in LAYERS.iter().enumerate() {
+            let (tree, leaf) = position(index, layer);
+            let (c, x) = self.counter(k, layer, tree, leaf, &m, progress)?;
+            let mut y = [[0u8; N]; V];
+            let mut path = [[0u8; N]; LAYERS[2]];
+            let adrs = |z, i| Adrs::new(layer, tree, TREE, 0).at(z, i);
+            if h == GROUP.trailing_zeros() as usize {
+                let mut leaves = [[0u8; N]; GROUP];
+                self.wots_leaves(k, layer, tree, 0, &mut leaves, Some((leaf, &x, &mut y)), progress)?;
+                m = self.merkle(k, &mut leaves, adrs, Some(leaf), &mut path[..h]);
+            } else {
+                // the top tree, its leaf being a kept one: the leaves under its kept node, then the kept nodes
+                let (part, first) = (leaf >> KEPT_HEIGHT, leaf >> KEPT_HEIGHT << KEPT_HEIGHT);
+                let mut low = [[0u8; N]; 1 << KEPT_HEIGHT];
+                self.wots_leaves(k, layer, tree, first, &mut low, Some((leaf, &x, &mut y)), progress)?;
+                let made = self.merkle(k, &mut low, |z, i| top(z, (first >> z) + i), Some(leaf - first), &mut path[..KEPT_HEIGHT]);
+                let mut kept = self.kept;
+                let below = self.merkle(k, &mut kept, |z, i| top(z + KEPT_HEIGHT as u32, i), Some(part), &mut path[KEPT_HEIGHT..PROFILE]);
+                path[PROFILE..].copy_from_slice(&self.surrogates);
+                if made != self.kept[part as usize] || self.above_kept(below) != self.root {
+                    return None;
+                }
+            }
+            put(&mut sig[at..at + layer_len(h)], &[&c.to_be_bytes(), y.as_flattened(), path[..h].as_flattened()]);
+            y.zeroize();
+            at += layer_len(h);
+        }
+        Some(())
+    }
+}
+
+/// Whether `sig` is `public`'s signature of `msg`.
+pub fn verify(public: &[u8; PUBLIC_LEN], msg: &[u8; MESSAGE_LEN], sig: &[u8; SIG_LEN]) -> bool {
+    let p: Node = public[..N].try_into().unwrap();
+    let (index, indices) = split(&keccak256(&[&sig[..N], public, FRAME, msg]));
+    // up a tree from node `n` at leaf `j`, with the siblings in `path`
+    let climb = |mut n: Node, j: u32, path: &[u8], adrs: &dyn Fn(u32, u32) -> Adrs| {
+        for (z, sibling) in (1..).zip(path.chunks_exact(N)) {
+            let pair = if (j >> (z - 1)) & 1 == 0 { [&n[..], sibling] } else { [sibling, &n[..]] };
+            n = th(&p, adrs(z, j >> z), &pair.concat());
+        }
+        n
+    };
+    let (tree, leaf) = position(index, 0);
+    let at = Adrs::new(0, tree, FORS_TREE, leaf);
+    let mut roots = [[0u8; N]; K];
+    for (c, (root, o)) in roots.iter_mut().zip(sig[N..N + FORS_LEN].chunks_exact((A + 1) * N)).enumerate() {
+        let (s, c) = (indices[c], c as u32);
+        let n = th(&p, at.at(0, (c << A) + s), &o[..N]);
+        *root = climb(n, s, &o[N..], &|z, i| at.at(z, (c << (A as u32 - z)) + i));
+    }
+    let mut m = th(&p, Adrs::new(0, tree, FORS_ROOTS, leaf), roots.as_flattened());
+    let mut rest = &sig[N + FORS_LEN..];
+    for (layer, &h) in LAYERS.iter().enumerate() {
+        let (tree, leaf) = position(index, layer);
+        let (part, r) = rest.split_at(layer_len(h));
+        rest = r;
+        let code = keccak256(&[&p, &Adrs::new(layer, tree, ENCODING, leaf).bytes(), &m, &part[..4]]);
+        let Some(x) = digits(&code[..N]) else { return false };
+        let mut ends = [[0u8; N]; V];
+        for (i, (end, start)) in ends.iter_mut().zip(part[4..4 + V * N].chunks_exact(N)).enumerate() {
+            end.copy_from_slice(start);
+            for j in x[i] as u32..W - 1 {
+                *end = th(&p, Adrs::new(layer, tree, CHAIN, leaf).at(i as u32, j), end);
+            }
+        }
+        let n = th(&p, Adrs::new(layer, tree, WOTS_PK, leaf), ends.as_flattened());
+        m = climb(n, leaf, &part[4 + V * N..], &|z, i| Adrs::new(layer, tree, TREE, 0).at(z, i));
+    }
+    m[..] == public[N..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shake_and_keccak_as_the_sha3_crate() {
+        use sha3::digest::{ExtendableOutput, Update, XofReader};
+        use sha3::Digest;
+        let data: Vec<u8> = (0..600u32).map(|i| (i * 7 + i / 3) as u8).collect();
+        for n in [0, 1, 74, 135, 136, 137, 272, 600] {
+            let want: [u8; 32] = sha3::Keccak256::digest(&data[..n]).into();
+            assert_eq!(keccak256(&[&data[..n / 2], &data[n / 2..n]]), want, "{n}");
+            let mut want = [0u8; 500];
+            let mut x = sha3::Shake256::default();
+            x.update(&data[..n]);
+            x.finalize_xof().read(&mut want);
+            let mut got = [0u8; 500];
+            shake256(&[&data[..n]], &mut got);
+            assert_eq!(got, want, "{n}");
+        }
+    }
+
+    #[test]
+    fn batches_as_the_cpu() {
+        // every split of a batch, long outputs too
+        for cap in [1, 3, 7, 128] {
+            let mut k = Soft::new(cap);
+            for (len, out) in [(62, 20), (74, 800), (120, 32)] {
+                let mut got = vec![0u8; 10 * out];
+                batch(
+                    &mut k,
+                    10,
+                    len,
+                    SHAKE,
+                    out,
+                    &mut got[..],
+                    |_, i, b| b.fill(i as u8),
+                    |g, i, at, h| g[i * out + at..][..h.len()].copy_from_slice(h),
+                );
+                for i in 0..10 {
+                    let mut want = vec![0u8; out];
+                    shake256(&[&vec![i as u8; len]], &mut want);
+                    assert_eq!(&got[i * out..][..out], &want[..], "{cap} {len} {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn digest_and_positions() {
+        let mut d = [0u8; 32];
+        d[22..27].copy_from_slice(&[0xff; 5]);
+        d[0] = 0x80;
+        let (index, indices) = split(&d);
+        assert_eq!(index, (1 << 30) - 1);
+        assert_eq!(indices[0], 512);
+        assert_eq!(position(index, 0), (((1 << 25) - 1) as u64, 31));
+        assert_eq!(position(index, 2), (0, (1 << 20) - 1));
+        assert_eq!(add(&[0xff; N], 1), [0; N]);
+    }
+}

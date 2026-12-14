@@ -1,0 +1,15 @@
+[package]
+name = "tiffin-leanpq-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "leanSPHINCS as ethereum/lean-sphincs specifies it: key generation, signing and verification on a small device"
+
+[dependencies]
+# its Keccak-f (RISC-V assembly on the device)
+tiffin-leansphincs = { path = "../tiffin-leansphincs" }
+zeroize.workspace = true
+
+[dev-dependencies]
+sha3 = { version = "0.10.8", default-features = false }
