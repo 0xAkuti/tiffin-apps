@@ -45,6 +45,34 @@ pub mod keyboard {
         })
     }
 
+    /// Right Alt: AltGr on most layouts other than US.
+    const ALTGR: u8 = 0x40;
+    /// Modifiers a key of `keys` may have: none, Shift, AltGr, or both. No Ctrl, Alt or GUI, so
+    /// keys type characters and can't be shortcuts.
+    const TYPING_MODIFIERS: [u8; 4] = [0, SHIFT, ALTGR, SHIFT | ALTGR];
+
+    /// Whether `code` is a key that types: letters, digits, Enter, Tab, Space, the punctuation
+    /// keys (the ISO key by the left Shift too). No Escape, Backspace or Delete.
+    fn typing_key(code: u8) -> bool { matches!(code, 0x04..=0x27 | 0x28 | 0x2B | 0x2C | 0x2D..=0x38 | 0x64) }
+
+    /// The reports that press `keys`, pairs of modifiers and key code (a layout's own, worked
+    /// out on the computer), each pressed, then released. `None` if a pair isn't a typing key
+    /// with typing modifiers.
+    pub fn keys(keys: &[u8]) -> Option<Vec<Report>> {
+        if keys.is_empty() || keys.len() % 2 != 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(keys.len());
+        for k in keys.chunks(2) {
+            if !TYPING_MODIFIERS.contains(&k[0]) || !typing_key(k[1]) {
+                return None;
+            }
+            out.push([k[0], 0, k[1], 0, 0, 0, 0, 0]);
+            out.push(RELEASE);
+        }
+        Some(out)
+    }
+
     /// The reports that type `text`: each character pressed, then released. `Err` with the
     /// first character no key types.
     pub fn reports(text: &str) -> Result<Vec<Report>, char> {
@@ -202,6 +230,18 @@ mod tests {
         assert_eq!(keyboard::reports("ok é"), Err('é'));
         // every printable ASCII character types
         assert!((0x20u8..0x7F).all(|c| keyboard::key(c as char).is_some()));
+    }
+
+    #[test]
+    fn layout_keys() {
+        // "z@" on a German keyboard: the Y key, then AltGr with Q
+        let r = keyboard::keys(&[0, 0x1C, 0x40, 0x14]).unwrap();
+        assert_eq!(&r[..], &[[0, 0, 0x1C, 0, 0, 0, 0, 0], keyboard::RELEASE, [0x40, 0, 0x14, 0, 0, 0, 0, 0], keyboard::RELEASE][..]);
+        assert!(keyboard::keys(&[0x02, 0x64, 0x42, 0x2D]).is_some());
+        // no shortcuts, no keys that don't type, whole pairs
+        for bad in [&[0x01, 0x06][..], &[0x08, 0x15], &[0x04, 0x06], &[0, 0x29], &[0, 0x2A], &[0, 0x4C], &[0, 0x04, 0], &[]] {
+            assert!(keyboard::keys(bad).is_none(), "{:02X?}", bad);
+        }
     }
 
     #[test]

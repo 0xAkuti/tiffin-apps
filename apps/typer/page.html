@@ -1,0 +1,184 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The typer app's page in Tiffin's web app (Tiffin docs/app-pages.md): types text for the
+     computer's keyboard layout ([3, modifiers, key code, …]: the key presses the page worked out
+     for the layout), or a new password the Dabao makes ([2, length]). Each after a touch. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tiffin-ui" content="1">
+<title>Typer</title>
+<style>
+  .box { display: flex; flex-direction: column; gap: 12px; padding: 18px; margin-bottom: 18px; }
+  .box h2 { margin: 0; font-size: 1rem; }
+  textarea { width: 100%; min-height: 96px; resize: vertical; font: inherit; }
+  .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .line label { display: flex; align-items: center; gap: 8px; }
+  .len { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 12rem; }
+  .len input { flex: 1; accent-color: var(--brand); }
+  .len output { min-width: 2ch; font-variant-numeric: tabular-nums; }
+  .err { color: var(--danger); margin: 0; }
+  .ok { color: var(--ok); margin: 0; }
+  .hint { margin: 4px 4px 0; }
+</style>
+</head>
+<body>
+<section class="box card">
+  <h2>Type text</h2>
+  <textarea id="text" maxlength="500" placeholder="Hello from the Dabao" aria-label="Text to type"></textarea>
+  <div class="line">
+    <label><span class="muted small">Keyboard</span><select id="layout" aria-label="Keyboard layout"></select></label>
+    <button class="btn primary" id="type">Type</button>
+  </div>
+  <p class="err" id="text-error" hidden></p>
+</section>
+
+<section class="box card">
+  <h2>Type a new password</h2>
+  <div class="line">
+    <div class="len"><span class="muted small">Length</span><input type="range" id="length" min="8" max="64" value="20" aria-label="Password length"><output id="length-out">20</output></div>
+    <button class="btn" id="password">Type password</button>
+  </div>
+  <p class="muted small">The Dabao makes it from its random number generator and keeps no copy: let the website or your password manager save it.</p>
+  <p class="err" id="password-error" hidden></p>
+</section>
+
+<p class="faint small hint" id="status">Select Type, click where the text should go, then touch PB1 within 20 seconds.</p>
+
+<script id="typer">
+// Keyboard layouts: the keys that type each character, for the layout the computer uses. Each
+// row: a key code, then what it types plain, with Shift, and with AltGr ("" for nothing). A
+// character in `dead` is a dead key there: pressed, then Space, to type it on its own.
+(() => {
+  const SHIFT = 0x02;
+  const ALTGR = 0x40;
+  const letters = (swap = {}) =>
+    [..."abcdefghijklmnopqrstuvwxyz"].map((c, i) => {
+      const k = swap[c] ?? c;
+      return [0x04 + i, k, k.toUpperCase(), ""];
+    });
+  const digits = (shifted, altgr = "") => [..."1234567890"].map((c, i) => [0x1e + i, c, shifted[i], altgr[i] ?? ""]);
+
+  const LAYOUTS = {
+    us: {
+      name: "English (US)",
+      keys: [
+        ...letters(),
+        ...digits("!@#$%^&*()"),
+        [0x2d, "-", "_", ""], [0x2e, "=", "+", ""], [0x2f, "[", "{", ""], [0x30, "]", "}", ""], [0x31, "\\", "|", ""],
+        [0x33, ";", ":", ""], [0x34, "'", '"', ""], [0x35, "`", "~", ""], [0x36, ",", "<", ""], [0x37, ".", ">", ""], [0x38, "/", "?", ""],
+      ],
+      dead: "",
+    },
+    uk: {
+      name: "English (UK)",
+      keys: [
+        ...letters(),
+        ...digits('!"£$%^&*()', "   €"),
+        [0x2d, "-", "_", ""], [0x2e, "=", "+", ""], [0x2f, "[", "{", ""], [0x30, "]", "}", ""], [0x32, "#", "~", ""],
+        [0x33, ";", ":", ""], [0x34, "'", "@", ""], [0x35, "`", "¬", ""], [0x36, ",", "<", ""], [0x37, ".", ">", ""], [0x38, "/", "?", ""],
+        [0x64, "\\", "|", ""],
+      ],
+      dead: "",
+    },
+    de: {
+      name: "Deutsch",
+      keys: [
+        ...letters({ y: "z", z: "y" }).map((r) => (r[1] === "q" ? [...r.slice(0, 3), "@"] : r[1] === "e" ? [...r.slice(0, 3), "€"] : r[1] === "m" ? [...r.slice(0, 3), "µ"] : r)),
+        ...digits('!"§$%&/()=', " ²³   {[]}"),
+        [0x2d, "ß", "?", "\\"], [0x2e, "´", "`", ""], [0x2f, "ü", "Ü", ""], [0x30, "+", "*", "~"], [0x32, "#", "'", ""],
+        [0x33, "ö", "Ö", ""], [0x34, "ä", "Ä", ""], [0x35, "^", "°", ""], [0x36, ",", ";", ""], [0x37, ".", ":", ""], [0x38, "-", "_", ""],
+        [0x64, "<", ">", "|"],
+      ],
+      dead: "´`^",
+    },
+  };
+
+  const COMMON = { "\n": [0, 0x28], "\t": [0, 0x2b], " ": [0, 0x2c] };
+
+  /** The layout that `languages` (navigator.languages) suggest. */
+  function guess(languages) {
+    for (const l of languages) {
+      const [lang, region = ""] = l.toLowerCase().split("-");
+      if (lang === "de") return "de";
+      if (lang === "en") return ["gb", "ie"].includes(region) ? "uk" : "us";
+    }
+    return "us";
+  }
+
+  /** The key presses that type `text` on `layout`, as pairs of modifiers and key code. Throws
+   *  with the first character the layout can't type. */
+  function keys(text, layout) {
+    const l = LAYOUTS[layout];
+    const map = new Map();
+    for (const [code, plain, shifted, altgr] of l.keys)
+      for (const [c, mod] of [[plain, 0], [shifted, SHIFT], [altgr, ALTGR]]) if (c && c !== " " && !map.has(c)) map.set(c, [mod, code]);
+    const out = [];
+    for (const c of text.replace(/\r\n?/g, "\n")) {
+      const k = COMMON[c] ?? map.get(c);
+      if (!k) throw Object.assign(new Error(`“${c}” isn’t on a ${l.name} keyboard`), { char: c });
+      out.push(...k);
+      if (l.dead.includes(c)) out.push(...COMMON[" "]);
+    }
+    return out;
+  }
+
+  globalThis.typer = { LAYOUTS, guess, keys };
+})();
+</script>
+
+<script>
+(() => {
+  const T = globalThis.typer;
+  const $ = (id) => document.getElementById(id);
+  const ERRORS = {
+    1: "The typer app didn’t take that",
+    2: "Nobody touched the Dabao",
+    3: "Refused on the Dabao",
+    4: "The Dabao can’t type that",
+    5: "The Dabao’s keyboard isn’t connected: unplug it and plug it back in",
+    6: "The Dabao is waiting for another touch",
+  };
+
+  const guessed = T.guess(navigator.languages?.length ? navigator.languages : [navigator.language || "en-US"]);
+  $("layout").innerHTML = Object.entries(T.LAYOUTS)
+    .map(([id, l]) => `<option value="${id}" ${id === guessed ? "selected" : ""}>${l.name}</option>`)
+    .join("");
+  $("length").oninput = () => ($("length-out").value = $("length").value);
+
+  function show(id, e) {
+    $(id).hidden = !e;
+    $(id).textContent = e ? (e.message || String(e)) : "";
+  }
+
+  async function run(button, errorId, request, touch, done) {
+    show(errorId, null);
+    button.disabled = true;
+    try {
+      const r = await tiffin.request(Uint8Array.from(request), { touch });
+      if (r[0]) throw new Error(ERRORS[r[0]] ?? "The typer app didn’t take that");
+      $("status").textContent = done;
+    } catch (e) {
+      show(errorId, e);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  $("type").onclick = () => {
+    const text = $("text").value;
+    if (!text) return show("text-error", new Error("Type something first"));
+    let k;
+    try {
+      k = T.keys(text, $("layout").value);
+    } catch (e) {
+      return show("text-error", e);
+    }
+    run($("type"), "text-error", [3, ...k], "Type your text", "Typed.");
+  };
+  $("password").onclick = () =>
+    run($("password"), "password-error", [2, +$("length").value], "Type a new password", `Typed a new ${$("length").value}-character password.`);
+})();
+</script>
+</body>
+</html>

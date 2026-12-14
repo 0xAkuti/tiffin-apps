@@ -5,6 +5,9 @@
 //! website or password manager on the computer saves what was typed). Either needs a touch of
 //! PB1 first. The firmware also refuses key presses without a recent touch, so a computer
 //! program can't make this app type on its own. Text is never logged.
+//!
+//! The app's page in the web app types for the computer's keyboard layout: it sends key presses
+//! (Shift and AltGr only) it worked out for the layout, and the app presses them.
 
 use std::time::Duration;
 
@@ -70,6 +73,11 @@ fn handle(app: &App, request: &[u8]) -> Vec<u8> {
                 Err(_) => vec![ST_CANT_TYPE],
             }
         }
+        // keys worked out for the computer's layout (the app's page): pairs of modifiers and key code
+        [3, keys @ ..] => match keyboard::keys(keys) {
+            Some(r) => type_reports(app, &Zeroizing::new(r)),
+            None => vec![ST_BAD],
+        },
         [2, len] => {
             let mut pw = Zeroizing::new([0u8; password::MAX]);
             let mut failed = false;
