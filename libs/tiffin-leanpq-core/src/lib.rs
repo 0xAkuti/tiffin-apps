@@ -198,13 +198,6 @@ fn put(b: &mut [u8], parts: &[&[u8]]) {
     debug_assert_eq!(at, b.len());
 }
 
-fn load(s: &mut State, b: &[u8; BLOCK]) {
-    for (l, c) in s.iter_mut().zip(b.chunks_exact(8)) {
-        *l = u64::from_le_bytes(c.try_into().unwrap());
-    }
-    s[RATE..].fill(0);
-}
-
 fn store(s: &State, out: &mut [u8]) {
     for (l, o) in s.iter().zip(out.chunks_mut(8)) {
         o.copy_from_slice(&l.to_le_bytes()[..o.len()]);
