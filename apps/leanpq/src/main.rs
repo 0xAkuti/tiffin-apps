@@ -130,6 +130,15 @@ impl Keccak for Chip {
             }
         }
     }
+
+    fn chains(&self) -> bool { true }
+
+    fn run20(&mut self, n: usize, steps: usize) {
+        // firmware before 2026.12.15.1 hasn't these
+        if !self.0.run20(n, steps) {
+            tiffin_leanpq_core::run20(self.0.states().as_flattened_mut(), n, steps);
+        }
+    }
 }
 
 fn seed(app: &App) -> Option<Zeroizing<[u8; SEED_LEN]>> {
