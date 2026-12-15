@@ -49,9 +49,12 @@ fn verifies_theirs_and_refuses_changed_ones() {
 fn keys_and_signatures_as_the_reference() {
     let v = vectors();
     let mut work = 0u32;
-    for (seed, labels) in [([9u8; 32], ["python_key0_0", "python_key0_1"]), ([7u8; 32], ["python_key1_2", "python_key1_3"])] {
-        // odd batches, to cross their edges
-        let mut k = Soft::new(97);
+    for (seed, labels, chains) in [
+        ([9u8; 32], ["python_key0_0", "python_key0_1"], false),
+        ([7u8; 32], ["python_key1_2", "python_key1_3"], true),
+    ] {
+        // odd batches, to cross their edges; the second key with chains of hashes
+        let mut k = if chains { Soft::chained(97) } else { Soft::new(97) };
         let mut scratch = Scratch::new();
         let key = SecretKey::generate(&seed, &mut k, &mut scratch, &mut |n| {
             work += n;

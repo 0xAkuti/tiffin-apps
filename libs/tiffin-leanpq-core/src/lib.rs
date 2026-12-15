@@ -242,30 +242,75 @@ fn th(p: &Node, a: Adrs, x: &[u8]) -> Node {
     h[..N].try_into().unwrap()
 }
 
+/// Lanes of the head of chains of hashes ([`Keccak::run20`]), and of a chain's job.
+pub const HEAD: usize = 64;
+pub const JOB: usize = 6;
+/// Most hashes of a chain.
+pub const STEPS: usize = 4;
+
 /// Where a key's and its signatures' many Keccak permutations are done, a batch at a time.
 pub trait Keccak {
     /// Room for the states of a batch (one at least).
     fn states(&mut self) -> &mut [State];
     /// Keccak-f on the first `n` states. Only the first `lanes` lanes of each result are used.
     fn permute(&mut self, n: usize, lanes: usize);
+    /// Whether [`run20`](Self::run20) is worth it: it does chains faster than `permute`.
+    fn chains(&self) -> bool { false }
+    /// Chains of hashes of 20-byte nodes as tiffin-app's `Keccak::run20`, in the states' memory: a head of
+    /// [`HEAD`] lanes, then the first `n` jobs of [`JOB`] lanes, of `steps` hashes (1 to [`STEPS`]).
+    fn run20(&mut self, n: usize, steps: usize) { run20(self.states().as_flattened_mut(), n, steps) }
+}
+
+/// The first `n` chains of `steps` hashes in `lanes` ([`Keccak::run20`]), on the CPU.
+pub fn run20(lanes: &mut [u64], n: usize, steps: usize) {
+    let (head, jobs) = lanes.split_at_mut(HEAD);
+    let mut s = [0u64; 25];
+    for job in jobs.chunks_exact_mut(JOB).take(n) {
+        let mut node = [job[2], job[3], job[4]];
+        for step in 0..steps {
+            s.copy_from_slice(&head[..25]);
+            let later = if step == 0 { &head[3..8] } else { &head[20 + 5 * step..][..5] };
+            for (l, (a, b)) in s[3..8].iter_mut().zip(later.iter().zip([job[0], job[1], node[0], node[1], node[2]])) {
+                *l = a ^ b;
+            }
+            f1600(&mut s);
+            node = placed(&s);
+        }
+        job[2..5].copy_from_slice(&node);
+        node.zeroize();
+    }
+    s.zeroize();
+}
+
+/// A hash's 20 bytes as lanes 5 to 7 of a state have them: from byte 42 on.
+fn placed(r: &[u64]) -> [u64; 3] {
+    [r[0] << 16, r[0] >> 48 | r[1] << 16, r[1] >> 48 | (r[2] & 0xffff_ffff) << 16]
 }
 
 /// The CPU.
-pub struct Soft(Vec<State>);
+pub struct Soft {
+    states: Vec<State>,
+    chains: bool,
+}
 
 impl Soft {
     /// Batches of `states`.
-    pub fn new(states: usize) -> Self { Soft(vec![[0; 25]; states.max(1)]) }
+    pub fn new(states: usize) -> Self { Soft { states: vec![[0; 25]; states.max(1)], chains: false } }
+
+    /// The same, with chains ([`Keccak::run20`]).
+    pub fn chained(states: usize) -> Self { Soft { chains: true, ..Self::new(states) } }
 }
 
 impl Keccak for Soft {
-    fn states(&mut self) -> &mut [State] { &mut self.0 }
+    fn states(&mut self) -> &mut [State] { &mut self.states }
 
     fn permute(&mut self, n: usize, _lanes: usize) {
-        for s in &mut self.0[..n] {
+        for s in &mut self.states[..n] {
             f1600(s);
         }
     }
+
+    fn chains(&self) -> bool { self.chains }
 }
 
 /// Hashes `n` inputs of `len` bytes (less than a block) with the sponge of `suffix`, each squeezed to `out`
@@ -318,6 +363,74 @@ fn batch<D: ?Sized>(
     got.zeroize();
     let used = k.states().len().min(n);
     k.states()[..used].as_flattened_mut().zeroize();
+}
+
+/// Lanes 3 to 7 of the state of `th(p, a, node)`, a 64-byte input: bytes 24 to 63.
+fn middle(p: &Node, a: Adrs, node: &Node) -> [u64; 5] {
+    let mut b = [0u8; 64];
+    put(&mut b[..N + 22 + N], &[p, &a.bytes(), node]);
+    let mut out = [0u64; 5];
+    for (l, c) in out.iter_mut().zip(b[24..].chunks_exact(8)) {
+        *l = u64::from_le_bytes(c.try_into().unwrap());
+    }
+    b.zeroize();
+    out
+}
+
+/// Each of `nodes` hashed `steps` times over with `th(p, adrs(i, s), node)`, on the chains of the [`Keccak`]
+/// (`chains()`). Its addresses may differ only in bytes 4 to 19, by the same for every step; with one step, in
+/// bytes 4 to 21.
+fn chained(k: &mut dyn Keccak, p: &Node, nodes: &mut [Node], steps: usize, adrs: impl Fn(usize, usize) -> Adrs) {
+    debug_assert!((1..=STEPS).contains(&steps));
+    let room = ((k.states().len() * 25).saturating_sub(HEAD) / JOB).min(1024);
+    assert!(room > 0, "no room for chains");
+    let zero = [0u8; N];
+    // the head: the first hash's state, then lanes 3 to 7 of the later ones', without the nodes
+    let mut b = [0u8; N + 22 + N];
+    put(&mut b, &[p, &adrs(0, 0).bytes(), &zero]);
+    let mut first = [0u64; 25];
+    for (l, c) in first.iter_mut().zip(b.chunks(8)) {
+        let mut w = [0u8; 8];
+        w[..c.len()].copy_from_slice(c);
+        *l = u64::from_le_bytes(w);
+    }
+    first[(N + 22 + N) / 8] ^= (KECCAK as u64) << (8 * ((N + 22 + N) % 8));
+    first[RATE - 1] ^= LAST;
+    let base = middle(p, adrs(0, 0), &zero);
+    // the padding, in lane 7
+    let pad = first[7] ^ base[4];
+    for start in (0..nodes.len()).step_by(room.max(1)) {
+        let n = room.min(nodes.len() - start);
+        let lanes = k.states().as_flattened_mut();
+        lanes[..25].copy_from_slice(&first);
+        for s in 1..steps {
+            let mut m = middle(p, adrs(0, s), &zero);
+            m[4] ^= pad;
+            lanes[20 + 5 * s..][..5].copy_from_slice(&m);
+        }
+        for (i, job) in lanes[HEAD..].chunks_exact_mut(JOB).take(n).enumerate() {
+            let m = middle(p, adrs(start + i, 0), &nodes[start + i]);
+            debug_assert!(steps == 1 || (1..steps).all(|s| {
+                let (a, z) = (middle(p, adrs(start + i, s), &zero), middle(p, adrs(0, s), &zero));
+                a[0] ^ z[0] == m[0] ^ base[0] && a[1] ^ z[1] == m[1] ^ base[1] && a[2] & 0xffff == z[2] & 0xffff
+            }));
+            for (j, l) in job[..5].iter_mut().enumerate() {
+                *l = m[j] ^ base[j];
+            }
+            job[5] = 0;
+        }
+        k.run20(n, steps);
+        let lanes = k.states().as_flattened_mut();
+        for (job, node) in lanes[HEAD..].chunks_exact(JOB).zip(&mut nodes[start..start + n]) {
+            let mut w = [0u8; 24];
+            for (c, l) in w.chunks_exact_mut(8).zip(&job[2..5]) {
+                c.copy_from_slice(&l.to_le_bytes());
+            }
+            node.copy_from_slice(&w[2..2 + N]);
+            w.zeroize();
+        }
+        lanes[..HEAD + n * JOB].zeroize();
+    }
 }
 
 /// Called while working, with the Keccak permutations done since the last call; `false` stops.
@@ -501,39 +614,47 @@ impl SecretKey {
             |_, i, b| put(b, &[p, &Adrs::new(layer, tree, WOTS_PRF, first + i as u32).bytes(), seed]),
             |v, i, at, bytes| v.as_flattened_mut()[i * V * N + at..][..bytes.len()].copy_from_slice(bytes),
         );
-        let mut capture = |v: &[Node], step: u32| {
+        let adrs = |i: usize, j: u32| Adrs::new(layer, tree, CHAIN, first + (i / V) as u32).at((i % V) as u32, j);
+        // the signed key's chains at the steps its code says, from `v` at step `j`: in the `steps` after
+        // that, on the CPU
+        let mut capture = |v: &[Node], j: u32, steps: u32| {
             if let Some((leaf, x, y)) = &mut sign {
                 if let Some(l) = leaf.checked_sub(first).filter(|&l| (l as usize) < g) {
                     for i in 0..V {
-                        if x[i] as u32 == step {
-                            y[i] = v[l as usize * V + i];
+                        let c = l as usize * V + i;
+                        if (j..j + steps).contains(&(x[i] as u32)) {
+                            y[i] = (j..x[i] as u32).fold(v[c], |n, t| th(p, adrs(c, t), &n));
                         }
                     }
                 }
             }
         };
-        capture(v, 0);
         mark(phase + 1);
-        for j in 0..W - 1 {
-            batch(
-                k,
-                g * V,
-                N + 22 + N,
-                KECCAK,
-                N,
-                v,
-                |v, i, b| {
-                    let a = Adrs::new(layer, tree, CHAIN, first + (i / V) as u32).at((i % V) as u32, j);
-                    put(b, &[p, &a.bytes(), &v[i]])
-                },
-                |v, i, _, h| v[i].copy_from_slice(h),
-            );
-            capture(v, j + 1);
-            if !progress((g * V) as u32) {
+        let mut j = 0;
+        while j < W - 1 {
+            let steps = if k.chains() { (W - 1 - j).min(STEPS as u32) } else { 1 };
+            capture(v, j, steps);
+            if steps > 1 {
+                chained(k, p, v, steps as usize, |i, s| adrs(i, j + s as u32));
+            } else {
+                batch(
+                    k,
+                    g * V,
+                    N + 22 + N,
+                    KECCAK,
+                    N,
+                    v,
+                    |v, i, b| put(b, &[p, &adrs(i, j).bytes(), &v[i]]),
+                    |v, i, _, h| v[i].copy_from_slice(h),
+                );
+            }
+            j += steps;
+            if !progress(g as u32 * V as u32 * steps) {
                 v.as_flattened_mut().zeroize();
                 return None;
             }
         }
+        capture(v, W - 1, 1);
         mark(phase + 2);
         for (l, o) in out.iter_mut().enumerate() {
             *o = th(p, Adrs::new(layer, tree, WOTS_PK, first + l as u32), v[l * V..][..V].as_flattened());
@@ -608,16 +729,20 @@ impl SecretKey {
             mark(P_FORS_TREES);
             let s = indices[c];
             out[..N].copy_from_slice(&nodes[s as usize]);
-            batch(
-                k,
-                1 << A,
-                N + 22 + N,
-                KECCAK,
-                N,
-                nodes,
-                |v, j, b| put(b, &[p, &at.at(0, first + j as u32).bytes(), &v[j]]),
-                |v, j, _, h| v[j].copy_from_slice(h),
-            );
+            if k.chains() {
+                chained(k, p, nodes, 1, |j, _| at.at(0, first + j as u32));
+            } else {
+                batch(
+                    k,
+                    1 << A,
+                    N + 22 + N,
+                    KECCAK,
+                    N,
+                    nodes,
+                    |v, j, b| put(b, &[p, &at.at(0, first + j as u32).bytes(), &v[j]]),
+                    |v, j, _, h| v[j].copy_from_slice(h),
+                );
+            }
             let mut path = [[0u8; N]; A];
             *root = self.merkle(k, nodes, |z, i| at.at(z, ((c as u32) << (A as u32 - z)) + i), Some(s), &mut path);
             out[N..].copy_from_slice(path.as_flattened());
@@ -837,6 +962,23 @@ mod tests {
                     shake256(&[&vec![i as u8; len]], &mut want);
                     assert_eq!(&got[i * out..][..out], &want[..], "{cap} {len} {i}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn chains_as_th() {
+        let p = [3u8; N];
+        let adrs = |i: usize, s: usize| Adrs::new(1, 77, CHAIN, 5 + i as u32 / 3).at(i as u32 % 3, 4 + s as u32);
+        let start: Vec<Node> = (0..11).map(|i| [i as u8 * 9 + 1; N]).collect();
+        // calls of 1 job, of 6, and of all
+        for (cap, steps) in [(3, 4), (4, 3), (128, 1), (128, 2)] {
+            let mut k = Soft::chained(cap);
+            let mut got = start.clone();
+            chained(&mut k, &p, &mut got, steps, adrs);
+            for (i, n) in got.iter().enumerate() {
+                let want = (0..steps).fold(start[i], |n, s| th(&p, adrs(i, s), &n));
+                assert_eq!(*n, want, "{cap} {steps} {i}");
             }
         }
     }
