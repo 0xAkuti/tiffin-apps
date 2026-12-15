@@ -65,9 +65,10 @@ const BATCH: usize = 128;
 /// The signature is read in four parts.
 const PART: usize = SIG_LEN / 4;
 const _: () = assert!(PART * 4 == SIG_LEN);
-/// The key's kept tree nodes in app data: records from this id on.
-const CACHE_RECORD: u16 = 1;
+/// The key's kept tree nodes in app data: records from this id on (1 to 7 held fewer before).
+const CACHE_RECORD: u16 = 16;
 const RECORD_LEN: usize = 432;
+const CACHE_RECORDS: u16 = CACHE_LEN.div_ceil(RECORD_LEN) as u16;
 /// The public key the kept nodes give.
 const PUBLIC_RECORD: u16 = 8;
 /// Signatures asked for, u32le.
@@ -160,6 +161,11 @@ fn write_cache(app: &App, key: &SecretKey) {
         .and_then(|_| app.data_write(PUBLIC_RECORD, &key.public()));
     if let Err(e) = written {
         log::warn!("the key's tree isn't kept, it is made again at the next start: {:?}", e);
+    }
+    // records an older version kept
+    let ours = |id| id == PUBLIC_RECORD || id == COUNT_RECORD || (CACHE_RECORD..CACHE_RECORD + CACHE_RECORDS).contains(&id);
+    for id in app.data_list().unwrap_or_default().into_iter().filter(|&id| !ours(id)) {
+        app.data_delete(id).ok();
     }
 }
 

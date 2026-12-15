@@ -9,8 +9,8 @@
 //! caller's: this crate keeps no state.
 //!
 //! Made for a small device. Nearly every hash is done hundreds at a time ([`Keccak`]), so that hardware
-//! can. Of the 2^10 kept leaves the key keeps only the 64 nodes above them at height 4 ([`CACHE_LEN`] bytes,
-//! public); a signature makes the 16 leaves under its node again, about a tenth of its work.
+//! can. Of the 2^10 kept leaves the key keeps only the 256 nodes above them at height 2 ([`CACHE_LEN`] bytes,
+//! public); a signature makes the 4 leaves under its node again.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -52,12 +52,14 @@ const PROFILE: usize = 10;
 const KEPT_LEAVES: usize = 1 << PROFILE;
 /// The key keeps the nodes above the kept leaves at this height.
 #[cfg(not(feature = "bench"))]
-const KEPT_HEIGHT: usize = 4;
+const KEPT_HEIGHT: usize = 2;
 #[cfg(feature = "bench")]
 const KEPT_HEIGHT: usize = bench::KEPT_HEIGHT;
 /// Leaves made at once when making the key: at least the kept nodes' share.
 const KEYGEN_GROUP: usize = if 1 << KEPT_HEIGHT > 16 { 1 << KEPT_HEIGHT } else { 16 };
 const KEPT_NODES: usize = KEPT_LEAVES >> KEPT_HEIGHT;
+// a signature climbs them in the FORS scratch
+const _: () = assert!(KEPT_NODES <= 1 << A);
 const SURROGATES: usize = LAYERS[2] - PROFILE;
 /// One-time keys made at once: a lower tree's.
 const GROUP: usize = 1 << LAYERS[0];
@@ -102,10 +104,10 @@ pub mod bench {
         n
     }
 
-    /// The kept height this build has (`LEANPQ_KEPT_HEIGHT`, 0 to 4; 4 is the app's).
+    /// The kept height this build has (`LEANPQ_KEPT_HEIGHT`, 0 to 4; 2 is the app's).
     pub const KEPT_HEIGHT: usize = match option_env!("LEANPQ_KEPT_HEIGHT") {
         Some(s) => parse(s),
-        None => 4,
+        None => 2,
     };
     const _: () = assert!(KEPT_HEIGHT <= 4);
 
@@ -390,8 +392,8 @@ pub struct SecretKey {
     prf: Zeroizing<[u8; 32]>,
     p: Node,
     root: Node,
-    /// The top tree's nodes at [`KEPT_HEIGHT`] above the kept leaves.
-    kept: [Node; KEPT_NODES],
+    /// The top tree's nodes at [`KEPT_HEIGHT`] above the kept leaves (on the heap: kilobytes).
+    kept: Box<[Node; KEPT_NODES]>,
     /// The nodes of the top tree in place of the rest of it, from height 11 up: in every signature.
     surrogates: [Node; SURROGATES],
 }
@@ -406,7 +408,7 @@ impl SecretKey {
             prf: Zeroizing::new(o[N..].try_into().unwrap()),
             p: o[..N].try_into().unwrap(),
             root: [0; N],
-            kept: [[0; N]; KEPT_NODES],
+            kept: Box::new([[0; N]; KEPT_NODES]),
             surrogates: [[0; N]; SURROGATES],
         };
         let mut s = [0u8; SURROGATES * N];
@@ -458,8 +460,8 @@ impl SecretKey {
 
     /// The root of the top tree, from the kept nodes and the surrogates.
     fn top_root(&self, k: &mut dyn Keccak) -> Node {
-        let mut nodes = self.kept;
-        let kept = self.merkle(k, &mut nodes, |z, i| top(z + KEPT_HEIGHT as u32, i), None, &mut []);
+        let mut nodes = self.kept.clone();
+        let kept = self.merkle(k, &mut nodes[..], |z, i| top(z + KEPT_HEIGHT as u32, i), None, &mut []);
         self.above_kept(kept)
     }
 
@@ -731,8 +733,9 @@ impl SecretKey {
                 self.wots_leaves(k, chains, layer, tree, first, &mut low, Some((leaf, &x, &mut y)), progress)?;
                 mark(P_MERKLE);
                 let made = self.merkle(k, &mut low, |z, i| top(z, (first >> z) + i), Some(leaf - first), &mut path[..KEPT_HEIGHT]);
-                let mut kept = self.kept;
-                let below = self.merkle(k, &mut kept, |z, i| top(z + KEPT_HEIGHT as u32, i), Some(part), &mut path[KEPT_HEIGHT..PROFILE]);
+                let kept = &mut nodes[..KEPT_NODES];
+                kept.copy_from_slice(&self.kept[..]);
+                let below = self.merkle(k, kept, |z, i| top(z + KEPT_HEIGHT as u32, i), Some(part), &mut path[KEPT_HEIGHT..PROFILE]);
                 path[PROFILE..].copy_from_slice(&self.surrogates);
                 if made != self.kept[part as usize] || self.above_kept(below) != self.root {
                     return None;
