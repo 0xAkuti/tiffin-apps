@@ -53,6 +53,8 @@ def micro(v):
             print(f"  {n:>5} chains x {steps} steps: {ns / 1000:.0f} us, {ns / 1000 / (n * steps):.1f} us/perm"
                   if ns else f"  {n} x {steps}: not in this firmware")
         i += 1
+    if i + 2 <= len(v):
+        print(f"FORS secrets, 17 sponges x 151 blocks: {v[i] / 1000:.1f} ms on the service, {v[i + 1] / 1000:.1f} on the CPU")
 
 
 def profile(v):

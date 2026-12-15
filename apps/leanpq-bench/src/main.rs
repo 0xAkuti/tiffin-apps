@@ -135,6 +135,21 @@ fn micro(k: &mut tiffin_app::Keccak) -> Vec<u32> {
             out.extend([n as u32, steps as u32, ns]);
         }
     }
+    // FORS secrets, at best: 17 sponges squeezed 151 times side by side on the service, and on the CPU
+    out.push(u32::MAX);
+    let t = Instant::now();
+    for _ in 0..151 {
+        k.permute(17, 25);
+    }
+    out.push(t.elapsed().as_micros() as u32);
+    let mut s = [[0u64; 25]; 17];
+    let t = Instant::now();
+    for _ in 0..151 {
+        for x in &mut s {
+            f1600(x);
+        }
+    }
+    out.push(t.elapsed().as_micros() as u32);
     k.states().as_flattened_mut().fill(0);
     out
 }
