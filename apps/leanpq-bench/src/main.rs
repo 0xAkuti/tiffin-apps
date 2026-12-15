@@ -9,7 +9,8 @@
 //! | 2 result | | done u8, then u32le values (see `micro` and `profile`) |
 //!
 //! Kinds: 0, the Keccak service and the CPU by batch size; 1, `count` signatures timed phase by phase, in
-//! batches of `batch` states (128 in the app). The kept height is the build's (`LEANPQ_KEPT_HEIGHT`).
+//! batches of `batch` states (128 in the app; plus 1000: without chains of hashes). The kept height is the
+//! build's (`LEANPQ_KEPT_HEIGHT`).
 
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -53,6 +54,8 @@ fn reset() {
 struct Chip {
     k: tiffin_app::Keccak,
     batch: usize,
+    /// Chains of 20-byte nodes on the service.
+    chains: bool,
 }
 
 impl Keccak for Chip {
@@ -70,6 +73,18 @@ impl Keccak for Chip {
             for s in &mut self.k.states()[..n] {
                 f1600(s);
             }
+        }
+    }
+
+    fn chains(&self) -> bool { self.chains }
+
+    fn run20(&mut self, n: usize, steps: usize) {
+        let p = PHASE.load(Ordering::Relaxed) as usize;
+        PERMS[p].fetch_add((n * steps) as u32, Ordering::Relaxed);
+        CALLS[p].fetch_add(1, Ordering::Relaxed);
+        if !self.k.run20(n, steps) {
+            CPU[p].fetch_add((n * steps) as u32, Ordering::Relaxed);
+            tiffin_leanpq_core::run20(self.k.states().as_flattened_mut(), n, steps);
         }
     }
 }
@@ -102,6 +117,19 @@ fn micro(k: &mut tiffin_app::Keccak) -> Vec<u32> {
             let mut ok = true;
             for _ in 0..reps {
                 ok &= k.run(n, steps);
+            }
+            let ns = if ok { (t.elapsed().as_nanos() / reps as u128) as u32 } else { 0 };
+            out.extend([n as u32, steps as u32, ns]);
+        }
+    }
+    out.push(u32::MAX);
+    for n in [128, 256, 512] {
+        for steps in [1, 4] {
+            let reps = (16384 / (n * steps)).max(4);
+            let t = Instant::now();
+            let mut ok = true;
+            for _ in 0..reps {
+                ok &= k.run20(n, steps);
             }
             let ns = if ok { (t.elapsed().as_nanos() / reps as u128) as u32 } else { 0 };
             out.extend([n as u32, steps as u32, ns]);
@@ -153,14 +181,16 @@ static RUNNING: AtomicU8 = AtomicU8::new(0);
 
 fn worker(jobs: Receiver<Job>) {
     let Ok(k) = tiffin_app::Keccak::new(STATES) else { return log::error!("not enough RAM") };
-    let mut chip = Chip { k, batch: 128 };
+    let mut chip = Chip { k, batch: 128, chains: true };
     let mut scratch = Scratch::new();
     let mut key = None;
     while let Ok(job) = jobs.recv() {
         let out = match job.kind {
             0 => micro(&mut chip.k),
             _ => {
-                chip.batch = job.batch.clamp(4, STATES);
+                // a batch of 1000 on: without chains
+                chip.chains = job.batch < 1000;
+                chip.batch = (job.batch % 1000).clamp(4, STATES);
                 profile(&mut chip, &mut key, &mut scratch, job.count)
             }
         };

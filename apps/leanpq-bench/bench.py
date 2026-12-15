@@ -3,7 +3,7 @@
 """Runs the PQ Account benchmark app on a Dabao and prints what it measured.
 
   TIFFIN=../tiffin TIFFIN_TRANSPORT=... bench.py micro
-  TIFFIN=../tiffin TIFFIN_TRANSPORT=... bench.py profile [COUNT] [BATCH]
+  TIFFIN=../tiffin TIFFIN_TRANSPORT=... bench.py profile [COUNT] [BATCH]   (BATCH + 1000: without chains)
 
 TIFFIN: a tiffin checkout (its tools/tiffinlib). Install the app first (cargo tiffin build -p
 tiffin-leanpq-bench, with LEANPQ_KEPT_HEIGHT for another kept height).
@@ -45,12 +45,14 @@ def micro(v):
     print(f"  {'states':>6} {'us/call, 3 lanes':>17} {'us/perm':>8} {'us/call, 25':>12} {'us/perm':>8}")
     for n, d in rows.items():
         print(f"  {n:>6} {d[3] / 1000:>17.0f} {d[3] / 1000 / n:>8.1f} {d[25] / 1000:>12.0f} {d[25] / 1000 / n:>8.1f}")
-    print("Chains (op 1), 16-byte nodes:")
-    while i + 3 <= len(v):
-        n, steps, ns = v[i:i + 3]
-        i += 3
-        print(f"  {n:>5} chains x {steps} steps: {ns / 1000:.0f} us, {ns / 1000 / (n * steps):.1f} us/perm"
-              if ns else f"  {n} x {steps}: not in this firmware")
+    for title in ["Chains (op 1), 16-byte nodes:", "Chains (op 2), 20-byte nodes:"]:
+        print(title)
+        while i + 3 <= len(v) and v[i] != 0xFFFFFFFF:
+            n, steps, ns = v[i:i + 3]
+            i += 3
+            print(f"  {n:>5} chains x {steps} steps: {ns / 1000:.0f} us, {ns / 1000 / (n * steps):.1f} us/perm"
+                  if ns else f"  {n} x {steps}: not in this firmware")
+        i += 1
 
 
 def profile(v):
